@@ -1,0 +1,9 @@
+{
+  "name": "ig-comment-dm",
+  "version": "2.0.0",
+  "description": "Instagram comment -> DM with buttons + follow gate (ManyChat-style)",
+  "main": "server.js",
+  "scripts": { "start": "node server.js", "test": "node test/smoke.js" },
+  "engines": { "node": ">=18" },
+  "dependencies": { "dotenv": "^16.4.5", "express": "^4.19.2" }
+}

@@ -1,0 +1,37 @@
+{
+  "rules": [
+    {
+      "id": "ai-prompt",
+      "name": "AI prompt giveaway",
+      "keywords": ["prompt", "link", "pdf", "claude"],
+      "match": "contains",
+      "mediaId": null,
+
+      "publicReplies": [
+        "@{{username}} ⚡ Say less 😌 I've already sent it to your DMs.",
+        "@{{username}} Done ✅ DM check karo 📩",
+        "@{{username}} 🔥 Link DM me bhej diya, inbox dekho!",
+        "@{{username}} Sent! 📬 Check your DMs"
+      ],
+
+      "openingMessage": {
+        "text": "🔥 Here's the prompt you asked for! 👇\nTap “Yes, send it” and I'll send it to you. ❤️",
+        "button": "Yes, send it"
+      },
+
+      "requireFollow": true,
+      "followMessage": {
+        "text": "Almost there! ❤️ Follow me first, then tap ‘I've followed’ below 👇",
+        "profileButton": "View profile",
+        "confirmButton": "I've followed"
+      },
+      "notFollowedMessage": "Hmm, abhi follow nahi dikha 🤔 Pehle follow karo, phir ‘I've followed’ dabao 👇",
+
+      "deliver": [
+        { "type": "text", "text": "Use Higgsfield AI to create the video. 👇" },
+        { "type": "button", "text": "Prompt yahan hai 👇", "title": "Open link", "url": "https://example.com/your-link" },
+        { "type": "image", "url": "https://example.com/preview.jpg" }
+      ]
+    }
+  ]
+}
