@@ -1,9 +1,9 @@
 # IG Comment -> DM Bot v2 (ManyChat-style)
 
 Flow:
-1. Comment me keyword (PROMPT / LINK / PDF / CLAUDE) -> turant **public reply with @mention** + DM me **"Yes, send it"** button
+1. Comment me keyword match hua -> turant **public reply with @mention** + DM me **"Yes, send it"** button
 2. Button dabaya -> **"Follow me first"** (View profile + I've followed)
-3. "I've followed" -> follow check (`is_user_follow_business`) -> follow kiya to content (text, link button, image, video, PDF) | nahi kiya to retry message
+3. "I've followed" -> follow check (`is_user_follow_business`) -> follow kiya to content deliver | nahi kiya to retry message
 
 ## Run
 ```
@@ -13,39 +13,68 @@ npm test                 # mock test, Meta ke bina chalta hai
 npm start
 ```
 
+Startup log me dekho: `[startup] token OK -> @username` ya `TOKEN/ID_CHECK FAIL`.
+
+## .env keys
+- `APP_SECRET` — Meta dashboard se (Instagram API setup page par "Instagram app secret", Settings>Basic nahi)
+- `IG_ACCESS_TOKEN` — EAA... (Unified login, graph.facebook.com) ya IGAA... (Instagram login, graph.instagram.com)
+- `IG_USER_ID` — numeric Instagram user ID
+- `IG_USERNAME` — Instagram username
+- `VERIFY_TOKEN` — koi random string, webhook verify ke liye
+- `IG_ACCESS_TOKEN` ke pehle "EAA" se start hota hai to code khud graph.facebook.com v27.0 use karta hai, "IGAA" se start hota hai to graph.instagram.com v21.0
+- EAA token kabhi expire nahi hota, refresh ki zarurat nahi. IGAA token 60 din ka hota hai, bot khud refresh karta hai.
+
 ## Meta setup (Dev Mode, free)
-1. developers.facebook.com -> Business app -> Instagram product -> "API setup with Instagram login"
-2. IG account Business/Creator; App Roles me Instagram Tester add + accept
-3. Token generate karo (long-lived), IG User ID copy
-4. **APP_SECRET = Instagram app secret** (Meta app secret nahi, wo wrong signature dega)
-5. Webhooks -> Instagram -> Callback `https://YOUR-DOMAIN/webhook`, verify token = .env wala
-6. Subscribe fields: **comments**, **messages**, **messaging_postbacks** (buttons ke liye zaruri)
-7. Permissions: instagram_business_basic, instagram_business_manage_comments, instagram_business_manage_messages
+1. [developers.facebook.com](https://developers.facebook.com/) -> Business app -> Instagram product -> **"API setup with Instagram login"**
+2. IG account Business/Creator hona chahiye
+3. **App Roles > Instagram Testers** me apna username add karo, phir Instagram pe invite accept karo
+4. Instagram API setup page se **Instagram app secret** copy karo (APP_SECRET ke liye)
+5. Permissions select karo: `instagram_business_basic`, `instagram_business_manage_comments`, `instagram_business_manage_messages`
+6. **Generate Token** -> copy karo (IG_ACCESS_TOKEN ke liye)
+7. Usi page se **IG User ID** bhi copy karo
+8. Webhooks -> Instagram -> Callback URL: `https://YOUR-DOMAIN/webhook`, Verify token = .env wala VERIFY_TOKEN
+9. Subscribe fields: **comments**, **messages**, **messaging_postbacks** (buttons ke liye zaruri)
 
 ## rules.json
-- keywords, match (contains/exact), mediaId (null = har post)
-- publicReplies: random pick, `{{username}}` = @mention
-- openingMessage / followMessage / notFollowedMessage: text + button names
-- requireFollow: false karo to follow-gate skip
-- deliver: `text`, `button` (text+title+url), `image`, `video`, `audio`, `file` (PDF URL)
+```json
+{
+  "rules": [{
+    "id": "unique-id",
+    "keywords": ["prompt", "link"],
+    "match": "contains",
+    "mediaId": null,
+    "requireFollow": true,
+    "publicReplies": ["@{{username}} DM check karo"],
+    "openingMessage": { "text": "Tap Yes to get it", "button": "Yes, send it" },
+    "followMessage": { "text": "Follow karo pehle", "profileButton": "View profile", "confirmButton": "I've followed" },
+    "notFollowedMessage": "Pehle follow karo",
+    "deliver": [
+      { "type": "text", "text": "Yeh raha content" },
+      { "type": "button", "text": "Link", "title": "Open", "url": "https://..." },
+      { "type": "image", "url": "https://..." }
+    ]
+  }]
+}
+```
 
-Image/PDF ke liye public URL chahiye (Supabase Storage / Drive direct link).
+- `keywords` — comma-separated list, match: `contains` (substring) ya `exact`
+- `mediaId` — null = har post pe match, specific ID = sirf wahi post
+- `publicReplies` — random pick hota hai, `{{username}}` me @mention replace hota hai
+- `deliver` types: `text`, `button` (web_url), `image`, `video`, `audio`, `file`
+- `requireFollow: false` karo to follow-gate skip ho jata hai
 
-## Deploy (apne account ke liye, free)
-**Render (free):** GitHub pe push -> Render -> New -> Blueprint (render.yaml auto-detect) ya Web Service
-(Build `npm install`, Start `npm start`) -> env vars bharo (.env wale 5) -> deploy.
-Webhook URL: `https://<service>.onrender.com/webhook`
+Image/PDF ke liye public URL chahiye (Supabase Storage, Cloudinary, Drive direct link).
 
-- Free service 15 min idle pe sleep hoti hai, wapas uthne me ~1 min lagta hai -> pehla comment late reply dega.
-  Fix: UptimeRobot (free) se `https://<service>.onrender.com/health` har 5 min ping karo (750 free hours/month ek service ko 24x7 chalane ke liye kaafi hain).
-- **Token types:** `EAA...` (Meta ke Unified login ka "Generate token") graph.facebook.com v27.0 par chalta hai, expire nahi hota, refresh ki zarurat nahi.
-  `IGAA...` (Instagram login) graph.instagram.com par chalta hai, 60 din ka hota hai, bot khud har 24 ghante refresh karta hai
-  (Render par restart pe refreshed token ja sakta hai, isliye IGAA ho to ~50 din me naya token env me daalo).
-- Server start hote hi logs me `[startup] token OK -> @username` dikhna chahiye. `TOKEN/ID CHECK FAIL` dikhe to token ya IG_USER_ID galat hai.
+## Deploy
+**Render (free):**
+- GitHub pe push -> Render -> New -> Blueprint (render.yaml auto-detect)
+- Env vars bharo (.env wale 5)
+- Webhook URL: `https://<service>.onrender.com/webhook`
+- Free tier 15 min idle pe sleep hota hai. Fix: UptimeRobot se `/health` har 5 min ping karo.
 
-**Hostinger:** Node.js sirf Business/Cloud/VPS plans me chalta hai, normal Premium shared me nahi.
-Start command `npm start`, port env se leta hai.
+**Hostinger:** Node.js sirf Business/Cloud/VPS plans me chalta hai.
 
 ## Limits
-- Private reply: 1 comment = 1 message, 7 din ke andar (isliye pehla message sirf button wala)
+- Private reply: 1 comment = 1 message, 7 din ke andar
 - Button dabane ke baad 24 ghante tak free messages allowed
+- Instagram se pehle public reply jaata hai, phir DM button
