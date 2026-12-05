@@ -38,9 +38,10 @@ Webhook URL: `https://<service>.onrender.com/webhook`
 
 - Free service 15 min idle pe sleep hoti hai, wapas uthne me ~1 min lagta hai -> pehla comment late reply dega.
   Fix: UptimeRobot (free) se `https://<service>.onrender.com/health` har 5 min ping karo (750 free hours/month ek service ko 24x7 chalane ke liye kaafi hain).
-- Filesystem ephemeral hai: auto-refreshed token restart pe jaa sakta hai, isliye **har ~50 din me Meta dashboard se naya token generate karke Render env `IG_ACCESS_TOKEN` update karo** (calendar reminder lagao).
-  Persistent host (VPS / Hostinger Node) pe ye zaruri nahi, wahan data/token.json bachi rehti hai.
-- Bot har 24 ghante token refresh karta hai (logs me `[token] refreshed`).
+- **Token types:** `EAA...` (Meta ke Unified login ka "Generate token") graph.facebook.com v27.0 par chalta hai, expire nahi hota, refresh ki zarurat nahi.
+  `IGAA...` (Instagram login) graph.instagram.com par chalta hai, 60 din ka hota hai, bot khud har 24 ghante refresh karta hai
+  (Render par restart pe refreshed token ja sakta hai, isliye IGAA ho to ~50 din me naya token env me daalo).
+- Server start hote hi logs me `[startup] token OK -> @username` dikhna chahiye. `TOKEN/ID CHECK FAIL` dikhe to token ya IG_USER_ID galat hai.
 
 **Hostinger:** Node.js sirf Business/Cloud/VPS plans me chalta hai, normal Premium shared me nahi.
 Start command `npm start`, port env se leta hai.

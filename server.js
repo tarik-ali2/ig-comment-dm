@@ -5,12 +5,12 @@ const fs = require("fs");
 const path = require("path");
 try { require("dotenv").config(); } catch (_) {}
 
-const {
-  APP_SECRET, VERIFY_TOKEN, IG_ACCESS_TOKEN, IG_USER_ID,
-  GRAPH_BASE = "https://graph.instagram.com",
-  GRAPH_VERSION = "v21.0",
-  PORT = 3000,
-} = process.env;
+const { APP_SECRET, VERIFY_TOKEN, IG_ACCESS_TOKEN, IG_USER_ID, PORT = 3000 } = process.env;
+// EAA... = Unified/Facebook-login (system user) token -> graph.facebook.com
+// IGAA... = Instagram-login token -> graph.instagram.com
+const IS_FB_TOKEN = (IG_ACCESS_TOKEN || "").startsWith("EAA");
+const GRAPH_BASE = process.env.GRAPH_BASE || (IS_FB_TOKEN ? "https://graph.facebook.com" : "https://graph.instagram.com");
+const GRAPH_VERSION = process.env.GRAPH_VERSION || (IS_FB_TOKEN ? "v27.0" : "v21.0");
 let IG_USERNAME = process.env.IG_USERNAME || "";
 
 for (const [k, v] of Object.entries({ APP_SECRET, VERIFY_TOKEN, IG_ACCESS_TOKEN, IG_USER_ID })) {
@@ -28,6 +28,7 @@ try {
 } catch (_) {}
 
 async function refreshToken() {
+  if (IS_FB_TOKEN) return; // system-user token (EAA) expire nahi hota, refresh ki zarurat nahi
   try {
     const r = await fetch(`${GRAPH_BASE}/refresh_access_token?grant_type=ig_refresh_token&access_token=${encodeURIComponent(TOKEN)}`);
     const d = await r.json().catch(() => ({}));
@@ -63,16 +64,15 @@ const pick = (a) => a[Math.floor(Math.random() * a.length)];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const fill = (s, vars) => String(s || "").replace(/{{(\w+)}}/g, (_, k) => vars[k] ?? "");
 
+const APP_SECRETS = String(APP_SECRET || "").split(",").map((x) => x.trim()).filter(Boolean);
 function verifySignature(req) {
   const sig = req.get("x-hub-signature-256");
   if (!sig || !req.rawBody) return false;
-  const secrets = (APP_SECRET || "").split(",").map((s) => s.trim()).filter(Boolean);
-  const expected = secrets.map((s) => "sha256=" + crypto.createHmac("sha256", s).update(req.rawBody).digest("hex"));
-  const a = Buffer.from(sig);
-  for (const b of expected) {
-    if (a.length === Buffer.from(b).length && crypto.timingSafeEqual(a, Buffer.from(b))) return true;
-  }
-  return false;
+  const b = Buffer.from(sig);
+  return APP_SECRETS.some((secret) => {
+    const a = Buffer.from("sha256=" + crypto.createHmac("sha256", secret).update(req.rawBody).digest("hex"));
+    return a.length === b.length && crypto.timingSafeEqual(a, b);
+  });
 }
 
 async function api(method, pathname, body) {
@@ -92,7 +92,7 @@ const publicReply = (commentId, text) => api("POST", `/${commentId}/replies`, { 
 
 async function profileUrl() {
   if (!IG_USERNAME) {
-    try { IG_USERNAME = (await api("GET", `/me?fields=username`)).username || ""; } catch (e) { console.error("[username]", e.message); }
+    try { IG_USERNAME = (await api("GET", `/${IG_USER_ID}?fields=username`)).username || ""; } catch (e) { console.error("[username]", e.message); }
   }
   return `https://www.instagram.com/${IG_USERNAME}/`;
 }
@@ -223,9 +223,22 @@ app.get("/privacy", (_req, res) =>
 
 app.get("/health", (_req, res) => res.json({ ok: true, uptime: Math.round(process.uptime()) }));
 
+async function verifyAccount() {
+  try {
+    const d = await api("GET", `/${IG_USER_ID}?fields=username`);
+    const ok = !IG_USERNAME || !d.username || d.username === IG_USERNAME;
+    console.log(`[startup] token OK -> @${d.username || "?"} (${IS_FB_TOKEN ? "Unified/EAA, graph.facebook.com" : "Instagram login, graph.instagram.com"})${ok ? "" : "  WARNING: IG_USERNAME match nahi karta"}`);
+  } catch (e) {
+    console.error("[startup] TOKEN/ID CHECK FAIL:", e.message);
+  }
+}
+
 app.listen(PORT, () => {
   console.log(`Server on :${PORT}`);
-  // startup ke baad ek baar, phir har 24 ghante me token refresh (har refresh se 60 din aur mil jate hain)
-  setTimeout(refreshToken, Number(process.env.TOKEN_REFRESH_DELAY_MS || 60000));
-  setInterval(refreshToken, 24 * 3600 * 1000);
+  setTimeout(verifyAccount, 500);
+  if (!IS_FB_TOKEN) {
+    // IGAA token: startup ke baad ek baar, phir har 24 ghante refresh (har refresh se 60 din aur)
+    setTimeout(refreshToken, Number(process.env.TOKEN_REFRESH_DELAY_MS || 60000));
+    setInterval(refreshToken, 24 * 3600 * 1000);
+  }
 });
