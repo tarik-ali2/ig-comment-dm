@@ -28,9 +28,8 @@
       "notFollowedMessage": "Hmm, abhi follow nahi dikha 🤔 Pehle follow karo, phir ‘I've followed’ dabao 👇",
 
       "deliver": [
-        { "type": "text", "text": "Use Higgsfield AI to create the video. 👇" },
-        { "type": "button", "text": "Prompt yahan hai 👇", "title": "Open link", "url": "https://example.com/your-link" },
-        { "type": "image", "url": "https://example.com/preview.jpg" }
+        { "type": "text", "text": "Yeh raha tumhara prompt 🔥" },
+        { "type": "button", "text": "Prompt yahan hai 👇", "title": "Prompt dekho", "url": "https://www.instagram.com/businessbites.agra" }
       ]
     }
   ]

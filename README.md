@@ -13,10 +13,10 @@ npm test                 # mock test, Meta ke bina chalta hai
 npm start
 ```
 
-Startup log me dekho: `[startup] token OK -> @username` ya `TOKEN/ID_CHECK FAIL`.
+Startup log me dekho: `[startup] token OK -> @username` ya `TOKEN/ID CHECK FAIL`.
 
 ## .env keys
-- `APP_SECRET` — Meta dashboard se (Instagram API setup page par "Instagram app secret", Settings>Basic nahi)
+- `APP_SECRET` — webhook signature secret. Meta App secret (App settings > Basic) aur Instagram app secret (API setup page) — pakka na ho to dono comma se: `secret1,secret2`
 - `IG_ACCESS_TOKEN` — EAA... (Unified login, graph.facebook.com) ya IGAA... (Instagram login, graph.instagram.com)
 - `IG_USER_ID` — numeric Instagram user ID
 - `IG_USERNAME` — Instagram username
@@ -57,7 +57,7 @@ Startup log me dekho: `[startup] token OK -> @username` ya `TOKEN/ID_CHECK FAIL`
 }
 ```
 
-- `keywords` — comma-separated list, match: `contains` (substring) ya `exact`
+- `keywords` — JSON array, match: `contains` (substring) ya `exact`
 - `mediaId` — null = har post pe match, specific ID = sirf wahi post
 - `publicReplies` — random pick hota hai, `{{username}}` me @mention replace hota hai
 - `deliver` types: `text`, `button` (web_url), `image`, `video`, `audio`, `file`
@@ -77,4 +77,4 @@ Image/PDF ke liye public URL chahiye (Supabase Storage, Cloudinary, Drive direct
 ## Limits
 - Private reply: 1 comment = 1 message, 7 din ke andar
 - Button dabane ke baad 24 ghante tak free messages allowed
-- Instagram se pehle public reply jaata hai, phir DM button
+- Public reply aur DM button dono ek saath (parallel) jaate hain

@@ -9,6 +9,8 @@ const assert = require("assert");
 
 const SECRET = "testsecret", OTHER_SECRET = "second", ME = "1111", USER = "9999";
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// deliver ki expected values rules.json se, taaki content badalne par test na toote
+const RULE = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "rules.json"), "utf8")).rules.find((r) => r.id === "ai-prompt");
 
 async function run(TOKEN) {
   const FB = TOKEN.startsWith("EAA");
@@ -100,10 +102,17 @@ async function run(TOKEN) {
     following = true; const before = sent().length;
     await post({ object: "instagram", entry: [{ messaging: [{ sender: { id: USER }, postback: { mid: "p3", payload: "CHECK:ai-prompt" } }] }] });
     await sleep(2800); m = sent().slice(before);
-    assert.strictEqual(m.length, 3);
-    assert.ok(m[0].message.text.includes("Higgsfield"));
-    assert.strictEqual(m[2].message.attachment.type, "image");
-    console.log("✔ following -> text + link button + image delivered");
+    assert.strictEqual(m.length, RULE.deliver.length);
+    RULE.deliver.forEach((item, i) => {
+      const msg = m[i].message;
+      if (item.type === "text") assert.strictEqual(msg.text, item.text);
+      else if (item.type === "button") {
+        const b = msg.attachment.payload.buttons[0];
+        assert.strictEqual(b.url, item.url);
+        assert.strictEqual(b.title, (item.title || "Open").slice(0, 20));
+      } else assert.deepStrictEqual(msg.attachment, { type: item.type, payload: { url: item.url } });
+    });
+    console.log(`✔ following -> ${RULE.deliver.map((d) => d.type).join(" + ")} delivered`);
 
     // 5) token handling per mode
     const lastPost = calls.filter((c) => c.method === "POST").pop();
