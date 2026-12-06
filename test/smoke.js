@@ -43,10 +43,11 @@ async function run(TOKEN) {
     const sig = "sha256=" + crypto.createHmac("sha256", secret).update(raw).digest("hex");
     return fetch(`${BASE}/webhook`, { method: "POST", headers: { "Content-Type": "application/json", "x-hub-signature-256": sig }, body: raw });
   };
+  // Meta har entry me account ka IG user ID (entry.id) bhejta hai -> usi account ke rules/token
   const comment = (id, text, mediaId, username = "viewer1") =>
-    post({ object: "instagram", entry: [{ changes: [{ field: "comments", value: { id, text, from: { id: USER, username }, ...(mediaId ? { media: { id: mediaId } } : {}) } }] }] });
+    post({ object: "instagram", entry: [{ id: ME, changes: [{ field: "comments", value: { id, text, from: { id: USER, username }, ...(mediaId ? { media: { id: mediaId } } : {}) } }] }] });
   const postback = (mid, payload) =>
-    post({ object: "instagram", entry: [{ messaging: [{ sender: { id: USER }, postback: { mid, payload } }] }] });
+    post({ object: "instagram", entry: [{ id: ME, messaging: [{ sender: { id: USER }, postback: { mid, payload } }] }] });
   const sent = () => calls.filter((c) => c.method === "POST" && c.url.endsWith("/messages")).map((c) => c.body);
   const lastOpenPayload = () => {
     const dms = sent().filter((b) => b.recipient.comment_id);
@@ -90,10 +91,12 @@ async function run(TOKEN) {
     assert.ok(reply && reply.body.message.startsWith("@tarik_aliiii"), "public reply with @mention");
     console.log("✔ comment -> DM button + public @reply (parallel), rules DB se");
 
-    const r2 = await post({ object: "instagram", entry: [{ changes: [{ field: "comments", value: { id: "c9", text: "link", from: { id: USER, username: "x" } } }] }] }, OTHER_SECRET);
+    // second secret + entry.id unknown: akela account hai to wahi use hota hai (purana behaviour safe)
+    const r2 = await post({ object: "instagram", entry: [{ id: "5555", changes: [{ field: "comments", value: { id: "c9", text: "link", from: { id: USER, username: "x" } } }] }] }, OTHER_SECRET);
     assert.strictEqual(r2.status, 200);
     await sleep(300); assert.strictEqual(sent().length, 2);
-    console.log("✔ multiple APP_SECRET supported");
+    assert.ok(calls.filter((c) => c.url.endsWith("/messages")).every((c) => c.url.includes(`/${ME}/messages`)), "DM account ke IG ID se");
+    console.log("✔ multiple APP_SECRET supported + entry.id account match (single-account fallback)");
 
     await comment("c1", "Prompt", null, "tarik_aliiii");
     await sleep(300); assert.strictEqual(sent().length, 2); console.log("✔ duplicate ignored");
@@ -152,10 +155,37 @@ async function run(TOKEN) {
     assert.strictEqual(h.db, "memory");
     console.log("✔ /health");
 
-    // 6) admin login
+    // 6) PWA files (bina login milne chahiye, inme koi data nahi)
+    const man = await fetch(`${BASE}/admin/manifest.webmanifest`);
+    assert.strictEqual(man.status, 200);
+    assert.ok(String(man.headers.get("content-type")).startsWith("application/manifest+json"), "manifest content-type");
+    const manifest = await man.json();
+    assert.strictEqual(manifest.name, "Click Bro");
+    assert.ok(manifest.start_url === "/admin" && manifest.scope === "/admin" && manifest.display === "standalone");
+    for (const size of ["192x192", "512x512"]) {
+      const icon = manifest.icons.find((i) => i.sizes === size && i.purpose === "any");
+      assert.ok(icon, "manifest icon " + size);
+      const ir = await fetch(BASE + icon.src);
+      const buf = Buffer.from(await ir.arrayBuffer());
+      assert.ok(ir.status === 200 && buf.subarray(1, 4).toString() === "PNG", "icon PNG " + size);
+      assert.strictEqual(buf.readUInt32BE(16) + "x" + buf.readUInt32BE(20), size, "icon asli size");
+    }
+    assert.ok(manifest.icons.some((i) => i.purpose === "maskable"), "Android maskable icon");
+    const sw = await fetch(`${BASE}/admin/sw.js`);
+    assert.strictEqual(sw.status, 200);
+    assert.strictEqual(sw.headers.get("service-worker-allowed"), "/admin");
+    assert.ok(/javascript/.test(sw.headers.get("content-type")));
+    const swText = await sw.text();
+    assert.ok(swText.includes('addEventListener("fetch"') && swText.includes('"/api/"'), "sw: fetch handler + API cache nahi");
+    assert.strictEqual((await fetch(`${BASE}/admin/offline.html`)).status, 200);
+    console.log("✔ PWA: manifest (Click Bro, 192/512 + maskable), service worker scope /admin, offline page");
+
+    // 7) admin login
     const login = (password) => fetch(`${BASE}/api/admin/login`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ password }) });
     assert.strictEqual((await fetch(`${BASE}/api/admin/rules`)).status, 401, "bina login API band");
-    assert.ok((await (await fetch(`${BASE}/admin`)).text()).includes('data-page="login"'), "bina login /admin = login page");
+    const loginPage = await (await fetch(`${BASE}/admin`)).text();
+    assert.ok(loginPage.includes('data-page="login"'), "bina login /admin = login page");
+    assert.ok(loginPage.includes("Click Bro") && loginPage.includes('rel="manifest"'), "login page: naam + manifest");
     assert.strictEqual((await login("wrong")).status, 401);
     const lr = await login(ADMIN_PW);
     assert.strictEqual(lr.status, 200);
@@ -169,10 +199,11 @@ async function run(TOKEN) {
     assert.strictEqual((await fetch(`${BASE}/api/admin/rules`, { headers: { Cookie: cookie + "x" } })).status, 401, "tampered cookie");
     const dash = await (await fetch(`${BASE}/admin`, { headers: { Cookie: cookie } })).text();
     assert.ok(dash.includes('data-page="dashboard"'), "login ke baad /admin = dashboard");
+    assert.ok(dash.includes("<title>Click Bro</title>") && dash.includes('rel="manifest"') && dash.includes("/admin/sw.js"), "dashboard: naam + PWA");
     for (const s of [TOKEN, SECRET, ADMIN_PW]) assert.ok(!dash.includes(s), "dashboard HTML me secret");
     console.log("✔ admin login: galat password 401, httpOnly cookie, bina login / tampered cookie 401");
 
-    // 7) rules CRUD + validation
+    // 8) rules CRUD + validation
     let res = await admin("GET", "/api/admin/rules");
     assert.ok(res.body.rules.some((x) => x.id === "ai-prompt" && x.trigger_count === 2), "seeded rule + trigger_count");
     res = await admin("POST", "/api/admin/rules", { name: "Bad", keywords: ["x"], opening_message: "Hi", opening_button_label: "Go", require_follow: false,
@@ -260,14 +291,27 @@ async function run(TOKEN) {
       { triggers: 5, dms: 5, active: 2 });
     assert.ok(stats.body.recent.length > 0);
     const status = await admin("GET", "/api/admin/status");
+    assert.strictEqual(status.body.accounts, 1);
     assert.strictEqual(status.body.token, "OK");
     assert.strictEqual(status.body.account, "ram_ram_1819");
     assert.ok(status.body.webhook_url.endsWith("/webhook") && status.body.db.ok && status.body.db.kind === "memory");
     console.log("✔ posts, logs (type/error filter), stats, status");
 
-    // 13) secrets kahin nahi dikhne chahiye (API responses + server logs)
+    // 13) multi-account base: accounts list (token kabhi nahi), rules us account ke
+    const accts = await admin("GET", "/api/admin/accounts");
+    assert.strictEqual(accts.status, 200);
+    assert.strictEqual(accts.body.accounts.length, 1);
+    const acc = accts.body.accounts[0];
+    assert.ok(acc.primary && acc.ig_user_id === ME && acc.username === "ram_ram_1819" && acc.token_kind === (FB ? "EAA" : "IGAA"));
+    assert.ok(!("token" in acc) && !("token_enc" in acc), "account me token field nahi");
+    const own = await admin("GET", "/api/admin/rules");
+    assert.ok(own.body.rules.length && own.body.rules.every((x) => x.ig_account_id === acc.id), "rules primary account ke");
+    assert.strictEqual((await fetch(`${BASE}/api/admin/accounts`)).status, 401, "accounts bina login band");
+    console.log("✔ multi-account: accounts list (token nahi), rules/events account-wise");
+
+    // 14) secrets kahin nahi dikhne chahiye (API responses + server logs)
     const allRules = await admin("GET", "/api/admin/rules");
-    const dump = JSON.stringify([logs.body, stats.body, status.body, allRules.body]) + serverOutput;
+    const dump = JSON.stringify([logs.body, stats.body, status.body, allRules.body, accts.body]) + serverOutput;
     for (const s of [TOKEN, "NEWTOKEN", SECRET, OTHER_SECRET, ADMIN_PW]) assert.ok(!dump.includes(s), "secret leak: " + s.slice(0, 3) + "…");
     console.log("✔ token / app secret / admin password UI ya logs me nahi");
 

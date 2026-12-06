@@ -1,5 +1,6 @@
-// Instagram ManyChat-style: comment -> public reply (@mention) + DM button -> follow gate -> deliver
+// Click Bro — Instagram comment -> public reply (@mention) + DM button -> follow gate -> deliver
 // Rules DB (Postgres/Neon) me rehte hain aur /admin dashboard se edit hote hain — bina redeploy turant effect.
+// Multi-account base: webhook ka entry.id -> ig_accounts row (token DB me encrypted) -> usi account ke rules + token.
 const express = require("express");
 const crypto = require("crypto");
 const fs = require("fs");
@@ -7,16 +8,11 @@ const path = require("path");
 try { require("dotenv").config(); } catch (_) {}
 const { matchRule, addUtm } = require("./lib/rules");
 const { openStore } = require("./lib/store");
-const { makeRedactor, dbPassword } = require("./lib/security");
+const { makeRedactor, dbPassword, tokenKey, encryptToken, decryptToken, fingerprint } = require("./lib/security");
+const { tokenKind, graphTarget, resolveAccount, publicAccount } = require("./lib/accounts");
 const { createAdmin } = require("./lib/admin");
 
-const { APP_SECRET, VERIFY_TOKEN, IG_ACCESS_TOKEN, IG_USER_ID, PORT = 3000, DATABASE_URL, ADMIN_PASSWORD } = process.env;
-// EAA... = Unified/Facebook-login (system user) token -> graph.facebook.com
-// IGAA... = Instagram-login token -> graph.instagram.com
-const IS_FB_TOKEN = (IG_ACCESS_TOKEN || "").startsWith("EAA");
-const GRAPH_BASE = process.env.GRAPH_BASE || (IS_FB_TOKEN ? "https://graph.facebook.com" : "https://graph.instagram.com");
-const GRAPH_VERSION = process.env.GRAPH_VERSION || (IS_FB_TOKEN ? "v27.0" : "v21.0");
-let IG_USERNAME = process.env.IG_USERNAME || "";
+const { APP_SECRET, VERIFY_TOKEN, IG_ACCESS_TOKEN, IG_USER_ID, PORT = 3000, DATABASE_URL, ADMIN_PASSWORD, TOKEN_ENC_KEY } = process.env;
 
 for (const [k, v] of Object.entries({ APP_SECRET, VERIFY_TOKEN, IG_ACCESS_TOKEN, IG_USER_ID })) {
   if (!v) { console.error(`Missing env: ${k}`); process.exit(1); }
@@ -25,30 +21,74 @@ for (const [k, v] of Object.entries({ APP_SECRET, VERIFY_TOKEN, IG_ACCESS_TOKEN,
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const APP_SECRETS = String(APP_SECRET || "").split(",").map((x) => x.trim()).filter(Boolean);
 
-// ---------- token (60 din ka long-lived token, auto-refresh) ----------
+const ENC_KEY = tokenKey(TOKEN_ENC_KEY || APP_SECRET); // ig_accounts.token_enc ki key
+const OWNER = { id: "u_owner", name: "Owner", role: "owner" };
+
+// ---------- .env wala (primary) account ----------
+// EAA... = Unified/Facebook-login token -> graph.facebook.com | IGAA... = Instagram-login token -> graph.instagram.com (60 din, auto-refresh)
 const TOKEN_FILE = path.join(__dirname, "data", "token.json");
-const fingerprint = (t) => crypto.createHash("sha256").update(t).digest("hex").slice(0, 16);
-let TOKEN = IG_ACCESS_TOKEN;
+const ORIGIN = fingerprint(IG_ACCESS_TOKEN);
+let envToken = IG_ACCESS_TOKEN;
 try {
   // refreshed token file tabhi use hoti hai jab .env ka token wahi ho jisse wo bani thi
   const s = JSON.parse(fs.readFileSync(TOKEN_FILE, "utf8"));
-  if (s.token && s.origin === fingerprint(IG_ACCESS_TOKEN)) TOKEN = s.token;
+  if (s.token && s.origin === ORIGIN) envToken = s.token;
 } catch (_) {}
 
+const accounts = new Map(); // id -> { id, ig_user_id, username, token, kind, enabled } (token sirf memory me, DB me encrypted)
+// DB connect hone se pehle bhi startup check / refresh .env wale account se chal sake
+let primary = { id: null, ig_user_id: IG_USER_ID, username: process.env.IG_USERNAME || "", token: envToken, kind: tokenKind(IG_ACCESS_TOKEN), enabled: true };
+
 // logs, events aur UI me kabhi koi secret na jaye
-const redact = makeRedactor(() => [TOKEN, IG_ACCESS_TOKEN, ...APP_SECRETS, ADMIN_PASSWORD, DATABASE_URL, dbPassword(DATABASE_URL)]);
+const redact = makeRedactor(() => [
+  IG_ACCESS_TOKEN, primary.token, ...[...accounts.values()].map((a) => a.token),
+  ...APP_SECRETS, ADMIN_PASSWORD, TOKEN_ENC_KEY, DATABASE_URL, dbPassword(DATABASE_URL),
+]);
 const log = (...a) => console.log(redact(a.join(" ")));
 const logErr = (...a) => console.error(redact(a.join(" ")));
 
 // ---------- database ----------
 const store = openStore({ databaseUrl: DATABASE_URL });
 let storeOk = false;
+async function loadAccounts() {
+  const next = new Map();
+  for (const r of await store.listAccounts()) {
+    let token;
+    try { token = decryptToken(ENC_KEY, r.token_enc); }
+    catch (_) { logErr(`[account] @${r.username || r.ig_user_id}: token decrypt nahi hua (TOKEN_ENC_KEY badla?), skip`); continue; }
+    next.set(r.id, { id: r.id, ig_user_id: r.ig_user_id, username: r.username || "", token, kind: r.token_kind || tokenKind(token), enabled: r.enabled !== false });
+  }
+  accounts.clear();
+  for (const [k, v] of next) accounts.set(k, v);
+}
+
 const storeReady = (async () => {
   for (let i = 1; ; i++) {
     try {
-      const r = await store.init(path.join(__dirname, "rules.json"));
+      await store.migrate();
+      // DB me pehle se refresh hua token (isi .env token se bana) ho to wahi, warna .env / file wala
+      const envAcct = primary, startToken = envAcct.token;
+      let token = startToken;
+      const prev = await store.getAccountByIgUserId(IG_USER_ID);
+      if (prev && prev.token_origin === ORIGIN && primary.token === envToken) {
+        try { token = decryptToken(ENC_KEY, prev.token_enc); } catch (_) { log("[account] saved token decrypt nahi hua -> .env wala token use"); }
+      }
+      const r = await store.bootstrap({
+        owner: OWNER, seedFile: path.join(__dirname, "rules.json"),
+        account: { ig_user_id: IG_USER_ID, username: primary.username, token_enc: encryptToken(ENC_KEY, token), token_origin: ORIGIN, token_kind: tokenKind(token) },
+      });
+      await loadAccounts();
+      const next = accounts.get(r.account.id) || { ...envAcct, id: r.account.id, token };
+      if (!next.username) next.username = envAcct.username;
+      // setup ke beech token refresh ho gaya ho to wahi naya token rakho (DB me bhi)
+      if (envAcct.token !== startToken) {
+        next.token = envAcct.token;
+        await store.updateAccountToken(next.id, encryptToken(ENC_KEY, next.token));
+      }
+      primary = next;
       storeOk = true;
       log(store.kind === "postgres" ? "[db] Postgres connected" : "[db] DATABASE_URL nahi hai -> memory DB (restart pe dashboard ke changes chale jayenge)");
+      log(`[account] ${accounts.size} Instagram account connected (primary @${primary.username || primary.ig_user_id})`);
       if (r.seeded) log(`[db] rules.json se ${r.seeded} rule seed kiye`);
       return;
     } catch (e) {
@@ -66,29 +106,38 @@ function ready(ms = 20000) {
   });
 }
 
-function event(type, { rule, ok = true, username, igsid, detail } = {}) {
+function event(type, { account, rule, ok = true, username, igsid, detail } = {}) {
   ready()
-    .then(() => store.addEvent({ type, ok, rule_id: rule && rule.id, username, igsid, detail: detail == null ? null : redact(detail).slice(0, 500) }))
+    .then(() => store.addEvent({
+      type, ok, ig_account_id: (account && account.id) || (rule && rule.ig_account_id) || null,
+      rule_id: rule && rule.id, username, igsid, detail: detail == null ? null : redact(detail).slice(0, 500),
+    }))
     .catch((e) => logErr("[event]", e.message));
 }
 
 async function refreshToken() {
-  if (IS_FB_TOKEN) return; // system-user token (EAA) expire nahi hota, refresh ki zarurat nahi
+  await ready().catch(() => {}); // DB / account load ke beech refresh na ho (warna naya token kho sakta hai)
+  const acct = primary;
+  if (acct.kind === "EAA") return; // system-user token (EAA) expire nahi hota, refresh ki zarurat nahi
   try {
-    const r = await fetch(`${GRAPH_BASE}/refresh_access_token?grant_type=ig_refresh_token&access_token=${encodeURIComponent(TOKEN)}`);
+    const { base } = graphTarget("IGAA");
+    const r = await fetch(`${base}/refresh_access_token?grant_type=ig_refresh_token&access_token=${encodeURIComponent(acct.token)}`);
     const d = await r.json().catch(() => ({}));
     if (!r.ok || !d.access_token) throw new Error(JSON.stringify(d));
-    TOKEN = d.access_token;
+    const target = primary; // request ke beech DB wala account aa gaya ho to usi pe lagao
+    acct.token = target.token = d.access_token;
     try {
       fs.mkdirSync(path.dirname(TOKEN_FILE), { recursive: true });
-      fs.writeFileSync(TOKEN_FILE, JSON.stringify({ token: TOKEN, origin: fingerprint(IG_ACCESS_TOKEN), refreshedAt: new Date().toISOString() }));
+      fs.writeFileSync(TOKEN_FILE, JSON.stringify({ token: target.token, origin: ORIGIN, refreshedAt: new Date().toISOString() }));
     } catch (_) {}
+    // DB me bhi (encrypted) taaki Render restart/redeploy ke baad bhi naya token mile
+    if (target.id) await store.updateAccountToken(target.id, encryptToken(ENC_KEY, target.token)).catch((e) => logErr("[token] DB save fail:", e.message));
     const days = Math.round((d.expires_in || 0) / 86400);
     log(`[token] refreshed, valid ~${days} din`);
-    event("token_refreshed", { detail: `~${days} din valid` });
+    event("token_refreshed", { account: target, detail: `~${days} din valid` });
   } catch (e) {
     logErr("[token] refresh fail (token 24 ghante se purana aur expire nahi hona chahiye):", e.message);
-    event("token_refresh_failed", { ok: false, detail: e.message });
+    event("token_refresh_failed", { account: acct, ok: false, detail: e.message });
   }
 }
 
@@ -118,10 +167,12 @@ function verifySignature(req) {
   });
 }
 
-async function api(method, pathname, body) {
-  const res = await fetch(`${GRAPH_BASE}/${GRAPH_VERSION}${pathname}`, {
+// har call us account ke token + uske Graph host/version se
+async function graph(acct, method, pathname, body) {
+  const { base, version } = graphTarget(acct.kind);
+  const res = await fetch(`${base}/${version}${pathname}`, {
     method,
-    headers: { "Content-Type": "application/json", Authorization: `Bearer ${TOKEN}` },
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${acct.token}` },
     body: body ? JSON.stringify(body) : undefined,
   });
   const data = await res.json().catch(() => ({}));
@@ -130,14 +181,14 @@ async function api(method, pathname, body) {
 }
 
 // recipient: {id: IGSID} (button/postback ke baad) ya {comment_id} (private reply)
-const send = (recipient, message) => api("POST", `/${IG_USER_ID}/messages`, { recipient, message });
-const publicReply = (commentId, text) => api("POST", `/${commentId}/replies`, { message: text });
+const send = (acct, recipient, message) => graph(acct, "POST", `/${acct.ig_user_id}/messages`, { recipient, message });
+const publicReply = (acct, commentId, text) => graph(acct, "POST", `/${commentId}/replies`, { message: text });
 
-async function profileUrl() {
-  if (!IG_USERNAME) {
-    try { IG_USERNAME = (await api("GET", `/${IG_USER_ID}?fields=username`)).username || ""; } catch (e) { logErr("[username]", e.message); }
+async function profileUrl(acct) {
+  if (!acct.username) {
+    try { acct.username = (await graph(acct, "GET", `/${acct.ig_user_id}?fields=username`)).username || ""; } catch (e) { logErr("[username]", e.message); }
   }
-  return `https://www.instagram.com/${IG_USERNAME}/`;
+  return `https://www.instagram.com/${acct.username}/`;
 }
 
 const buttonMsg = (text, buttons) => ({
@@ -145,8 +196,8 @@ const buttonMsg = (text, buttons) => ({
 });
 const postbackBtn = (title, payload) => ({ type: "postback", title: title.slice(0, 20), payload });
 
-async function isFollowing(igsid) {
-  const d = await api("GET", `/${igsid}?fields=is_user_follow_business`);
+async function isFollowing(acct, igsid) {
+  const d = await graph(acct, "GET", `/${igsid}?fields=is_user_follow_business`);
   return d.is_user_follow_business === true;
 }
 
@@ -154,9 +205,9 @@ async function isFollowing(igsid) {
 const openingMsg = (rule) =>
   buttonMsg(rule.opening_message, [postbackBtn(rule.opening_button_label || "Yes, send it", `OPEN:${rule.id}`)]);
 
-async function followGateMsg(rule, textOverride) {
+async function followGateMsg(acct, rule, textOverride) {
   return buttonMsg(textOverride || rule.follow_message, [
-    { type: "web_url", url: await profileUrl(), title: (rule.follow_profile_label || "View profile").slice(0, 20) },
+    { type: "web_url", url: await profileUrl(acct), title: (rule.follow_profile_label || "View profile").slice(0, 20) },
     postbackBtn(rule.follow_confirm_label || "I've followed", `CHECK:${rule.id}`),
   ]);
 }
@@ -173,12 +224,12 @@ function stepMessage(step, rule) {
   return null;
 }
 
-async function deliver(igsid, rule) {
+async function deliver(acct, igsid, rule) {
   let sent = 0, failed = 0;
   for (const step of rule.delivery_steps || []) {
     const msg = stepMessage(step, rule);
     if (!msg) continue;
-    try { await send({ id: igsid }, msg); sent++; }
+    try { await send(acct, { id: igsid }, msg); sent++; }
     catch (e) {
       failed++;
       logErr("[deliver]", step.type, e.message);
@@ -190,13 +241,12 @@ async function deliver(igsid, rule) {
 }
 
 // ---------- event handlers ----------
-async function handleComment(c) {
+async function handleComment(acct, c) {
   const { id: commentId, text, from = {}, media } = c;
   if (!commentId || alreadyHandled("c:" + commentId)) return;
-  if (from.id === IG_USER_ID) return; // apne hi reply pe loop nahi
+  if (from.id === acct.ig_user_id) return; // apne hi reply pe loop nahi
 
-  await ready();
-  const rule = matchRule(await store.listRules(), text, media && media.id);
+  const rule = matchRule(await store.listRules({ accountId: acct.id }), text, media && media.id);
   if (!rule) return;
   log(`[match] ${rule.id} @${from.username}: ${text}`);
   const username = from.username || "";
@@ -204,9 +254,9 @@ async function handleComment(c) {
   event("comment_matched", { rule, username, detail: String(text || "").slice(0, 200) });
 
   // Public reply (@mention) aur DM dono TURANT, parallel me
-  const tasks = [send({ comment_id: commentId }, openingMsg(rule))];
+  const tasks = [send(acct, { comment_id: commentId }, openingMsg(rule))];
   if (rule.public_replies && rule.public_replies.length)
-    tasks.push(publicReply(commentId, fill(pick(rule.public_replies), { username })));
+    tasks.push(publicReply(acct, commentId, fill(pick(rule.public_replies), { username })));
 
   const [dm, pub] = await Promise.allSettled(tasks);
   if (dm.status === "fulfilled") { log(`[dm sent] @${username}`); event("dm_sent", { rule, username }); }
@@ -217,18 +267,19 @@ async function handleComment(c) {
   }
 }
 
-async function handlePostback(ev) {
+async function handlePostback(acct, ev) {
   const igsid = ev.sender && ev.sender.id;
   const pb = ev.postback || {};
-  if (!igsid || igsid === IG_USER_ID || !pb.payload) return;
+  if (!igsid || igsid === acct.ig_user_id || !pb.payload) return;
   if (pb.mid && alreadyHandled("p:" + pb.mid)) return;
 
   const [action, ruleId] = String(pb.payload).split(":");
-  await ready();
-  const rule = await store.getRule(ruleId);
+  const found = await store.getRule(ruleId);
+  // dusre account ki automation ka button is account pe nahi chalta
+  const rule = found && (!found.ig_account_id || found.ig_account_id === acct.id) ? found : null;
   if (!rule) {
     logErr("[postback] rule not found:", ruleId);
-    return event("rule_missing", { igsid, ok: false, detail: `Button ki automation nahi mili (${ruleId})` });
+    return event("rule_missing", { account: acct, igsid, ok: false, detail: `Button ki automation nahi mili (${ruleId})` });
   }
   if (!rule.enabled || rule.draft) {
     log(`[postback] ${rule.id} off hai, skip`);
@@ -238,22 +289,22 @@ async function handlePostback(ev) {
   if (action === "OPEN") {
     if (rule.require_follow) {
       // pehle hi follow kar chuka hai to seedha de do
-      try { if (await isFollowing(igsid)) return deliver(igsid, rule); } catch (_) {}
-      await send({ id: igsid }, await followGateMsg(rule));
+      try { if (await isFollowing(acct, igsid)) return deliver(acct, igsid, rule); } catch (_) {}
+      await send(acct, { id: igsid }, await followGateMsg(acct, rule));
       return event("follow_gate", { rule, igsid, detail: "Follow karne ko bola" });
     }
-    return deliver(igsid, rule);
+    return deliver(acct, igsid, rule);
   }
 
   if (action === "CHECK") {
     let following = false;
-    try { following = await isFollowing(igsid); }
+    try { following = await isFollowing(acct, igsid); }
     catch (e) {
       logErr("[follow check]", e.message);
       event("follow_check_error", { rule, igsid, ok: false, detail: e.message });
     }
-    if (following) return deliver(igsid, rule);
-    await send({ id: igsid }, await followGateMsg(rule, rule.not_followed_message));
+    if (following) return deliver(acct, igsid, rule);
+    await send(acct, { id: igsid }, await followGateMsg(acct, rule, rule.not_followed_message));
     event("not_following", { rule, igsid, detail: "Follow nahi mila, dobara bola" });
   }
 }
@@ -265,26 +316,44 @@ app.get("/webhook", (req, res) => {
   res.sendStatus(403);
 });
 
+let warnedFallback = false;
+async function handleEntry(entry) {
+  const comments = (entry.changes || []).filter((ch) => ch.field === "comments");
+  const postbacks = (entry.messaging || []).filter((ev) => ev.postback);
+  if (!comments.length && !postbacks.length) return;
+
+  await ready();
+  const { account: acct, matched } = resolveAccount([...accounts.values()], entry.id);
+  if (!acct) {
+    log(`[webhook] account ${entry.id} connected nahi hai, skip`);
+    return event("account_unknown", { ok: false, detail: `Webhook account ${entry.id} connected nahi hai` });
+  }
+  if (!matched && entry.id && !warnedFallback) {
+    warnedFallback = true;
+    log(`[webhook] entry.id ${entry.id} kisi account se match nahi hua -> akela account @${acct.username || acct.ig_user_id} use kiya`);
+  }
+  for (const ch of comments) handleComment(acct, ch.value).catch((e) => {
+    logErr("[comment]", e.message);
+    event("comment_error", { account: acct, ok: false, detail: e.message });
+  });
+  for (const ev of postbacks) handlePostback(acct, ev).catch((e) => {
+    logErr("[postback]", e.message);
+    event("postback_error", { account: acct, ok: false, igsid: ev.sender && ev.sender.id, detail: e.message });
+  });
+}
+
 app.post("/webhook", (req, res) => {
   if (!verifySignature(req)) return res.sendStatus(401);
   res.sendStatus(200);
   const body = req.body;
   if (body.object !== "instagram") return;
-  for (const entry of body.entry || []) {
-    for (const ch of entry.changes || [])
-      if (ch.field === "comments") handleComment(ch.value).catch((e) => {
-        logErr("[comment]", e.message);
-        event("comment_error", { ok: false, detail: e.message });
-      });
-    for (const ev of entry.messaging || [])
-      if (ev.postback) handlePostback(ev).catch((e) => {
-        logErr("[postback]", e.message);
-        event("postback_error", { ok: false, igsid: ev.sender && ev.sender.id, detail: e.message });
-      });
-  }
+  for (const entry of body.entry || []) handleEntry(entry).catch((e) => {
+    logErr("[webhook]", e.message);
+    event("webhook_error", { ok: false, detail: e.message });
+  });
 });
 
-app.get("/", (_req, res) => res.send("IG comment->DM bot running ✅"));
+app.get("/", (_req, res) => res.send("Click Bro — IG comment->DM bot running ✅"));
 app.get("/privacy", (_req, res) =>
   res.send("Privacy Policy: Ye bot sirf comment aur DM automation ke liye data process karta hai. Koi data third party ko nahi bechta."));
 
@@ -296,8 +365,8 @@ async function tokenStatus() {
   if (tokenCache.v && Date.now() - tokenCache.t < 60 * 1000) return tokenCache.v;
   let v;
   try {
-    const d = await api("GET", `/${IG_USER_ID}?fields=username`);
-    v = { token: "OK", username: d.username || IG_USERNAME };
+    const d = await graph(primary, "GET", `/${primary.ig_user_id}?fields=username`);
+    v = { token: "OK", username: d.username || primary.username };
   } catch (e) {
     v = { token: "FAIL", error: redact(e.message).slice(0, 200) };
   }
@@ -311,10 +380,11 @@ async function getStatus(req) {
   try { await store.ping(); db.ok = true; } catch (e) { db.error = redact(e.message).slice(0, 200); }
   const base = `${req.protocol}://${req.get("host")}`;
   return {
-    account: tok.username || IG_USERNAME,
+    account: tok.username || primary.username,
+    accounts: accounts.size,
     token: tok.token,
     token_error: tok.error || null,
-    token_mode: IS_FB_TOKEN ? "EAA (Unified login)" : "IGAA (Instagram login)",
+    token_mode: primary.kind === "EAA" ? "EAA (Unified login)" : "IGAA (Instagram login)",
     db,
     webhook_url: `${base}/webhook`,
     health_url: `${base}/health`,
@@ -322,19 +392,29 @@ async function getStatus(req) {
   };
 }
 
+// dashboard abhi primary (.env wale) account ko manage karta hai; baaki accounts ke liye base taiyaar hai
 app.use(createAdmin({
-  store, ready, api, igUserId: IG_USER_ID, adminPassword: ADMIN_PASSWORD, appSecret: APP_SECRET, getStatus, redact, logErr,
+  store, ready, adminPassword: ADMIN_PASSWORD, appSecret: APP_SECRET, getStatus, redact, logErr,
+  account: () => primary,
+  graph: (method, pathname, body) => graph(primary, method, pathname, body),
+  listAccounts: async () => (await store.listAccounts()).map((a) => publicAccount(a, primary.id)),
 }));
 
 async function verifyAccount() {
+  const acct = primary;
+  const envName = process.env.IG_USERNAME || "";
   try {
-    const d = await api("GET", `/${IG_USER_ID}?fields=username`);
-    const ok = !IG_USERNAME || !d.username || d.username === IG_USERNAME;
-    log(`[startup] token OK -> @${d.username || "?"} (${IS_FB_TOKEN ? "Unified/EAA, graph.facebook.com" : "Instagram login, graph.instagram.com"})${ok ? "" : "  WARNING: IG_USERNAME match nahi karta"}`);
-    event("startup_check", { detail: `token OK -> @${d.username || "?"}` });
+    const d = await graph(acct, "GET", `/${acct.ig_user_id}?fields=username`);
+    const ok = !envName || !d.username || d.username === envName;
+    if (d.username && !acct.username) {
+      acct.username = d.username;
+      if (acct.id) store.setAccountUsername(acct.id, d.username).catch(() => {});
+    }
+    log(`[startup] token OK -> @${d.username || "?"} (${acct.kind === "EAA" ? "Unified/EAA, graph.facebook.com" : "Instagram login, graph.instagram.com"})${ok ? "" : "  WARNING: IG_USERNAME match nahi karta"}`);
+    event("startup_check", { account: acct, detail: `token OK -> @${d.username || "?"}` });
   } catch (e) {
     logErr("[startup] TOKEN/ID CHECK FAIL:", e.message);
-    event("startup_check", { ok: false, detail: `TOKEN/ID CHECK FAIL: ${e.message}` });
+    event("startup_check", { account: acct, ok: false, detail: `TOKEN/ID CHECK FAIL: ${e.message}` });
   }
 }
 
@@ -346,7 +426,7 @@ app.listen(PORT, () => {
   setTimeout(verifyAccount, 500);
   setTimeout(pruneEvents, 10 * 1000);
   setInterval(pruneEvents, 24 * 3600 * 1000); // events 90 din tak rakhte hain
-  if (!IS_FB_TOKEN) {
+  if (tokenKind(IG_ACCESS_TOKEN) === "IGAA") {
     // IGAA token: startup ke baad ek baar, phir har 24 ghante refresh (har refresh se 60 din aur)
     setTimeout(refreshToken, Number(process.env.TOKEN_REFRESH_DELAY_MS || 60000));
     setInterval(refreshToken, 24 * 3600 * 1000);

@@ -3,7 +3,8 @@ const assert = require("assert");
 const path = require("path");
 const R = require("../lib/rules");
 const S = require("../lib/security");
-const { openStore } = require("../lib/store");
+const { openStore, createStore } = require("../lib/store");
+const A = require("../lib/accounts");
 
 const tests = [];
 const test = (name, fn) => tests.push({ name, fn });
@@ -138,13 +139,119 @@ test("redact: secrets hat jaate hain, chhote strings nahi chhede", () => {
   assert.ok(out.includes("abc"));
 });
 
+test("token encryption: round trip, har baar alag ciphertext, tamper / galat key reject", () => {
+  const key = S.tokenKey("app-secret-1");
+  const plain = "EAAsuperSecretToken123";
+  const e1 = S.encryptToken(key, plain), e2 = S.encryptToken(key, plain);
+  assert.ok(e1.startsWith("v1.") && e1 !== e2, "random IV");
+  assert.ok(!e1.includes(plain) && !Buffer.from(e1.slice(3), "base64url").toString("latin1").includes(plain), "plain text nahi dikhna chahiye");
+  assert.strictEqual(S.decryptToken(key, e1), plain);
+  const bad = e1.slice(0, -3) + (e1.slice(-3) === "AAA" ? "BBB" : "AAA");
+  assert.throws(() => S.decryptToken(key, bad), "tampered");
+  assert.throws(() => S.decryptToken(S.tokenKey("other"), e1), "galat key");
+  assert.throws(() => S.decryptToken(key, "garbage"));
+  assert.strictEqual(S.fingerprint(plain).length, 16);
+  assert.ok(!S.fingerprint(plain).includes("EAA"));
+});
+
+test("accounts: entry.id se sahi account, single-account fallback, disabled skip, graph target", () => {
+  const a1 = { id: "a1", ig_user_id: "111" }, a2 = { id: "a2", ig_user_id: "222" }, off = { id: "a3", ig_user_id: "333", enabled: false };
+  assert.strictEqual(A.resolveAccount([a1, a2], "222").account, a2);
+  assert.strictEqual(A.resolveAccount([a1, a2], 111).account, a1, "number id bhi chale");
+  assert.deepStrictEqual(A.resolveAccount([a1, a2], "999"), { account: null, matched: false }, "multi-account me unknown = skip");
+  assert.deepStrictEqual(A.resolveAccount([a1], "999"), { account: a1, matched: false }, "single account fallback");
+  assert.deepStrictEqual(A.resolveAccount([a1], undefined), { account: a1, matched: false });
+  assert.strictEqual(A.resolveAccount([a1, off], "333").account, a1, "disabled account match nahi hota");
+  assert.strictEqual(A.resolveAccount([], "1").account, null);
+  assert.strictEqual(A.tokenKind("EAAxx"), "EAA");
+  assert.strictEqual(A.tokenKind("IGAAxx"), "IGAA");
+  assert.deepStrictEqual(A.graphTarget("EAA", {}), { base: "https://graph.facebook.com", version: "v27.0" });
+  assert.deepStrictEqual(A.graphTarget("IGAA", {}), { base: "https://graph.instagram.com", version: "v21.0" });
+  const pub = A.publicAccount({ id: "a1", ig_user_id: "111", username: "u", token_enc: "v1.x", token: "EAAx", token_kind: "EAA" }, "a1");
+  assert.deepStrictEqual(Object.keys(pub).sort(), ["created_at", "enabled", "id", "ig_user_id", "primary", "token_kind", "username"]);
+  assert.strictEqual(pub.primary, true);
+});
+
 // ---------- store (pg-mem par wahi SQL jo Neon par chalega) ----------
-test("store: seed sirf ek baar, CRUD, trigger count, events filter, stats, prune", async () => {
+const KEY = S.tokenKey("unit-secret");
+const acctInput = (over = {}) => ({ ig_user_id: "1784", username: "brand", token_enc: S.encryptToken(KEY, "EAAunitToken999"), token_origin: "f1", token_kind: "EAA", ...over });
+
+test("store: users + ig_accounts (token encrypted), upsert same id, seed ek baar, rules account-wise", async () => {
   const s = openStore({});
   assert.strictEqual(s.kind, "memory");
   const seedFile = path.join(__dirname, "..", "rules.json");
-  assert.ok((await s.init(seedFile)).seeded >= 1);
-  assert.strictEqual((await s.init(seedFile)).seeded, 0, "dobara seed nahi");
+  await s.migrate();
+  await s.migrate(); // dobara chalane par bhi theek
+  const b1 = await s.bootstrap({ owner: { id: "u_owner", name: "Owner" }, account: acctInput(), seedFile });
+  assert.ok(b1.seeded >= 1);
+  assert.strictEqual(b1.user.id, "u_owner");
+  assert.strictEqual(b1.account.user_id, "u_owner");
+  assert.ok(!JSON.stringify(b1.account).includes("EAAunitToken999"), "DB me token encrypted");
+  assert.strictEqual(S.decryptToken(KEY, b1.account.token_enc), "EAAunitToken999");
+
+  const b2 = await s.bootstrap({ owner: { id: "u_owner" }, account: acctInput({ username: "", token_enc: S.encryptToken(KEY, "EAAnewer") }), seedFile });
+  assert.strictEqual(b2.seeded, 0, "dobara seed nahi");
+  assert.strictEqual(b2.account.id, b1.account.id, "same ig_user_id = same account");
+  assert.strictEqual(b2.account.username, "brand", "khaali username purana naam nahi mitata");
+  assert.strictEqual(S.decryptToken(KEY, b2.account.token_enc), "EAAnewer");
+  assert.strictEqual((await s.listAccounts()).length, 1);
+
+  const seeded = await s.listRules({ accountId: b1.account.id });
+  assert.ok(seeded.length >= 1 && seeded.every((r) => r.ig_account_id === b1.account.id));
+
+  // dusra account: uske rules alag
+  const other = await s.upsertAccount({ ...acctInput({ ig_user_id: "2000", username: "second" }), user_id: "u_owner" });
+  assert.notStrictEqual(other.id, b1.account.id);
+  await s.createRule("ro", { ...base(), enabled: true, draft: false }, other.id);
+  assert.deepStrictEqual((await s.listRules({ accountId: other.id })).map((r) => r.id), ["ro"]);
+  assert.ok(!(await s.listRules({ accountId: b1.account.id })).some((r) => r.id === "ro"));
+  assert.strictEqual((await s.listRules()).length, seeded.length + 1, "bina filter sab");
+  await s.addEvent({ type: "dm_sent", ig_account_id: other.id });
+  await s.addEvent({ type: "dm_sent", ig_account_id: b1.account.id });
+  await s.addEvent({ type: "startup_check" }); // system event (bina account)
+  assert.strictEqual((await s.stats({ accountId: other.id })).dms_sent, 1);
+  assert.strictEqual((await s.stats({ accountId: other.id })).automations, 1);
+  assert.deepStrictEqual((await s.listEvents({ accountId: other.id })).map((e) => e.type), ["startup_check", "dm_sent"]);
+  assert.strictEqual((await s.listEvents({ accountId: b1.account.id, type: "dm_sent" })).length, 1);
+
+  await s.updateAccountToken(other.id, S.encryptToken(KEY, "IGAArefreshed"));
+  await s.setAccountUsername(other.id, "renamed");
+  const o2 = await s.getAccountByIgUserId("2000");
+  assert.strictEqual(S.decryptToken(KEY, o2.token_enc), "IGAArefreshed");
+  assert.strictEqual(o2.username, "renamed");
+  assert.strictEqual(await s.getAccountByIgUserId("nope"), null);
+});
+
+test("store: purana single-account DB migrate hota hai (rules/events safe, account ko assign)", async () => {
+  const { newDb } = require("pg-mem");
+  const { Pool } = newDb().adapters.createPg();
+  const pool = new Pool();
+  // pichhle version ka schema (bina ig_account_id)
+  await pool.query(`CREATE TABLE rules (id TEXT PRIMARY KEY, name TEXT NOT NULL, enabled BOOLEAN NOT NULL DEFAULT TRUE, draft BOOLEAN NOT NULL DEFAULT FALSE,
+    post_id TEXT NOT NULL DEFAULT 'any', post_meta JSONB, keyword_mode TEXT NOT NULL DEFAULT 'contains', keywords JSONB NOT NULL DEFAULT '[]'::jsonb,
+    public_replies JSONB NOT NULL DEFAULT '[]'::jsonb, opening_message TEXT NOT NULL DEFAULT '', opening_button_label TEXT NOT NULL DEFAULT '',
+    require_follow BOOLEAN NOT NULL DEFAULT TRUE, follow_message TEXT NOT NULL DEFAULT '', follow_profile_label TEXT NOT NULL DEFAULT '',
+    follow_confirm_label TEXT NOT NULL DEFAULT '', not_followed_message TEXT NOT NULL DEFAULT '', delivery_steps JSONB NOT NULL DEFAULT '[]'::jsonb,
+    utm BOOLEAN NOT NULL DEFAULT FALSE, trigger_count INTEGER NOT NULL DEFAULT 0, created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now())`);
+  await pool.query(`CREATE TABLE events (id BIGSERIAL PRIMARY KEY, created_at TIMESTAMPTZ NOT NULL DEFAULT now(), type TEXT NOT NULL,
+    ok BOOLEAN NOT NULL DEFAULT TRUE, rule_id TEXT, username TEXT, igsid TEXT, detail TEXT)`);
+  await pool.query("INSERT INTO rules (id, name, trigger_count) VALUES ('old1', 'Purani automation', 7)");
+  await pool.query("INSERT INTO events (type) VALUES ('dm_sent')");
+
+  const s = createStore(pool, "memory");
+  await s.migrate();
+  const { account, seeded } = await s.bootstrap({ owner: { id: "u_owner" }, account: acctInput(), seedFile: path.join(__dirname, "..", "rules.json") });
+  assert.strictEqual(seeded, 0, "purane rules hain to seed nahi");
+  const rules = await s.listRules({ accountId: account.id });
+  assert.deepStrictEqual(rules.map((r) => [r.id, r.trigger_count]), [["old1", 7]], "purana data safe + account ko mila");
+  assert.strictEqual((await s.stats({ accountId: account.id })).dms_sent, 1);
+});
+
+test("store: CRUD, trigger count, events filter, stats, prune", async () => {
+  const s = openStore({});
+  await s.migrate();
+  await s.bootstrap({ owner: { id: "u_owner" }, account: acctInput() });
 
   const created = await s.createRule("r1", { ...base({ post_meta: { thumbnail_url: "https://cdn/t.jpg" } }), enabled: true, draft: false });
   assert.deepStrictEqual(created.keywords, ["prompt"]);
@@ -176,6 +283,7 @@ test("store: seed sirf ek baar, CRUD, trigger count, events filter, stats, prune
 
   await s.pruneEvents(90);
   assert.strictEqual((await s.listEvents()).length, 3, "naye events rehte hain");
+  assert.strictEqual((await s.updateRule("r1", { ...created, ig_account_id: "hacked" })).ig_account_id, null, "update se account nahi badalta");
   await s.pruneEvents(-1);
   assert.strictEqual((await s.listEvents()).length, 0, "purane events hat jaate hain");
 

@@ -1,4 +1,4 @@
-# IG Comment -> DM Bot v2 (ManyChat-style)
+# Click Bro — Instagram Comment → DM Bot (ManyChat-style)
 
 Flow:
 1. Comment me keyword match hua -> turant **public reply with @mention** + DM me **"Yes, send it"** button
@@ -25,6 +25,7 @@ Startup log me dekho: `[startup] token OK -> @username` ya `TOKEN/ID CHECK FAIL`
 - `VERIFY_TOKEN` — koi random string, webhook verify ke liye
 - `DATABASE_URL` — Neon Postgres connection string. Khali ho to bot memory DB pe chalta hai (restart pe dashboard wale changes chale jaate hain)
 - `ADMIN_PASSWORD` — dashboard login password. Khali ho to `/admin` band rehta hai (bot chalta rehta hai)
+- `TOKEN_ENC_KEY` — (optional) DB me saved Instagram tokens ki encryption key. Na ho to `APP_SECRET` se banti hai. Ek baar set karke mat badlo, warna saved tokens decrypt nahi honge (.env wala account khud theek ho jata hai)
 - `IG_ACCESS_TOKEN` ke pehle "EAA" se start hota hai to code khud graph.facebook.com v27.0 use karta hai, "IGAA" se start hota hai to graph.instagram.com v21.0
 - EAA token kabhi expire nahi hota, refresh ki zarurat nahi. IGAA token 60 din ka hota hai, bot khud refresh karta hai.
 
@@ -42,6 +43,8 @@ Startup log me dekho: `[startup] token OK -> @username` ya `TOKEN/ID CHECK FAIL`
 ## Dashboard (/admin)
 `https://<service>.onrender.com/admin` kholo -> ADMIN_PASSWORD se login.
 
+- **Desktop:** left sidebar. **Phone:** upar top bar + neeche tab bar (Home, Automations, **+ New**, Logs, Settings)
+
 - **Home** — stats (triggers, DMs, live automations), recent activity, getting-started checklist
 - **Automations** — ON/OFF toggle, edit, duplicate (copy OFF banti hai), delete, trigger count
 - **New Automation** — 7 step wizard + live phone preview: Post chuno -> Trigger words -> Public reply -> Pehla DM -> Follow condition -> Deliver -> Review & Publish (draft bhi save hota hai)
@@ -49,6 +52,21 @@ Startup log me dekho: `[startup] token OK -> @username` ya `TOKEN/ID CHECK FAIL`
 - **Settings** — account, token status (sirf OK/FAIL), webhook URL copy, health check
 
 Matching: comment ki post ka `media.id` dekha jata hai. Us post ke liye bani automation pehle, phir "Any post" wali. UTM toggle ON ho to link me `utm_source=ig_dm&utm_campaign=<automation-naam>` khud lagta hai.
+
+### Phone app (PWA)
+Click Bro phone pe app ki tarah install hota hai (manifest + service worker + icons):
+- **Android (Chrome):** `/admin` kholo -> "Install" button (Home / Settings) ya menu ⋮ -> **Install app**
+- **iPhone (Safari):** Share ⬆ -> **Add to Home Screen**
+
+Service worker sirf offline page aur icons cache karta hai. API / login data kabhi cache nahi hota.
+
+### Multi-account base
+- Tables: `users` -> `ig_accounts` (token **AES-256-GCM encrypted**) -> `rules` / `events` (`ig_account_id`)
+- Webhook ka `entry.id` (IG user ID) se account match hota hai, phir usi account ke rules aur token use hote hain
+- Sirf ek account ho aur `entry.id` match na ho to wahi account use hota hai (purana behaviour safe)
+- `.env` wala account har start pe `ig_accounts` me sync hota hai. IGAA ka refresh hua token bhi DB me (encrypted) save hota hai
+- Purana DB (bina accounts) start pe khud migrate hota hai: saare rules/events .env wale account ko mil jaate hain
+- Dashboard abhi primary (.env wala) account manage karta hai. Doosra account jodne ka UI agla step hai
 
 Security: login cookie httpOnly + signed hai, 15 min me 10 galat password = block. Token/secret/password kabhi UI, API ya logs me nahi aate. Webhook routes public hi rehte hain (Meta ke liye).
 
@@ -94,8 +112,8 @@ Image/PDF ke liye public URL chahiye (Supabase Storage, Cloudinary, Drive direct
 ## Deploy
 **Render (free):**
 - GitHub pe push -> Render -> New -> Blueprint (render.yaml auto-detect)
-- Env vars bharo (.env wale 7: upar ke 5 + `DATABASE_URL`, `ADMIN_PASSWORD`)
-- Purani Blueprint service hai to naye 2 vars Render dashboard -> **Environment** me khud add karo
+- Env vars bharo (.env wale 7: upar ke 5 + `DATABASE_URL`, `ADMIN_PASSWORD`). `TOKEN_ENC_KEY` Blueprint khud random bana deta hai
+- Purani Blueprint service hai to naye vars Render dashboard -> **Environment** me khud add karo (`TOKEN_ENC_KEY` optional)
 - Webhook URL: `https://<service>.onrender.com/webhook`
 - Free tier 15 min idle pe sleep hota hai. Fix: UptimeRobot se `/health` har 5 min ping karo.
 

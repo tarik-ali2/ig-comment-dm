@@ -1,7 +1,7 @@
 {
   "name": "ig-comment-dm",
   "version": "2.0.0",
-  "description": "Instagram comment -> DM with buttons + follow gate (ManyChat-style)",
+  "description": "Click Bro — Instagram comment -> DM automations (dashboard + PWA)",
   "main": "server.js",
   "scripts": {
     "start": "node server.js",

@@ -1,0 +1,21 @@
+{
+  "id": "/admin",
+  "name": "Click Bro",
+  "short_name": "Click Bro",
+  "description": "Instagram comment → DM automations",
+  "lang": "en-IN",
+  "start_url": "/admin",
+  "scope": "/admin",
+  "display": "standalone",
+  "background_color": "#05060a",
+  "theme_color": "#05060a",
+  "icons": [
+    { "src": "/admin/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/admin/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/admin/icons/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [
+    { "name": "New automation", "short_name": "New", "url": "/admin#new", "icons": [{ "src": "/admin/icons/icon-192.png", "sizes": "192x192", "type": "image/png" }] },
+    { "name": "Logs", "url": "/admin#logs", "icons": [{ "src": "/admin/icons/icon-192.png", "sizes": "192x192", "type": "image/png" }] }
+  ]
+}

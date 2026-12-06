@@ -21,3 +21,5 @@ services:
         sync: false
       - key: ADMIN_PASSWORD
         sync: false
+      - key: TOKEN_ENC_KEY
+        generateValue: true

@@ -4,8 +4,16 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex">
-<title>DM Studio</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%23f6e7c1'/%3E%3Cstop offset='1' stop-color='%23b08843'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='32' height='32' rx='9' fill='url(%23g)'/%3E%3Cpath d='M16 7l7 9-7 9-7-9z' fill='%231a1409'/%3E%3C/svg%3E">
+<title>Click Bro</title>
+<meta name="theme-color" content="#05060a">
+<link rel="manifest" href="/admin/manifest.webmanifest">
+<link rel="icon" type="image/svg+xml" href="/admin/icons/icon.svg">
+<link rel="icon" type="image/png" sizes="192x192" href="/admin/icons/icon-192.png">
+<link rel="apple-touch-icon" href="/admin/icons/apple-touch-icon.png">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Click Bro">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Playfair+Display:wght@500;600;700&display=swap" rel="stylesheet">
@@ -71,7 +79,9 @@
   .shimmer { background: linear-gradient(90deg, rgba(255,255,255,.04), rgba(255,255,255,.09), rgba(255,255,255,.04)); background-size: 200% 100%; animation: sh 1.4s infinite; }
   @keyframes sh { to { background-position: -200% 0; } }
   .logo-mark { width: 44px; height: 44px; border-radius: 14px; display: grid; place-items: center; background: linear-gradient(135deg, #f6e7c1, #d9bb7f 45%, #b08843);
-    color: #1a1409; font-size: 18px; box-shadow: 0 10px 28px -10px rgba(217,187,127,.6); flex-shrink: 0; }
+    color: #1a1409; font: 700 22px/1 "Playfair Display", Georgia, serif; box-shadow: 0 10px 28px -10px rgba(217,187,127,.6); flex-shrink: 0; }
+  .tab-new { width: 50px; height: 50px; margin-top: -22px; border-radius: 18px; display: grid; place-items: center; font-size: 26px; line-height: 1;
+    border: 4px solid #05060a; }
   .nav-item { width: 100%; display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 12px; color: #9aa1b5; font-size: 14px; transition: all .2s; text-align: left; }
   .nav-item:hover { color: #ece6d8; background: rgba(255,255,255,.04); }
   .nav-active { color: #f3e3bd; background: linear-gradient(90deg, rgba(217,187,127,.16), rgba(217,187,127,.02)); box-shadow: inset 2px 0 0 #d9bb7f; }
@@ -135,6 +145,12 @@
   .pv-avatar-u::after { background: linear-gradient(135deg, #6b7cff, #3a4a8f); }
   .pv-sm { width: 20px; height: 20px; }
 </style>
+<script>
+  // PWA: install prompt pakad lo (Settings / Home me "Install" button), service worker register
+  window.__bip = null;
+  window.addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); window.__bip = e; window.dispatchEvent(new Event("clickbro:installable")); });
+  if ("serviceWorker" in navigator) window.addEventListener("load", () => navigator.serviceWorker.register("/admin/sw.js", { scope: "/admin" }).catch(() => {}));
+</script>
 <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.14.1/dist/cdn.min.js"></script>
 </head>
 <body data-page="dashboard" x-data="studio()" class="font-sans antialiased">
@@ -143,9 +159,9 @@
   <!-- ============ SIDEBAR (desktop) ============ -->
   <aside class="hidden lg:flex lg:flex-col lg:fixed lg:inset-y-0 lg:w-64 border-r border-white/[0.06] bg-ink-950/60 backdrop-blur-xl px-5 py-7 z-20">
     <div class="flex items-center gap-3 px-2">
-      <div class="logo-mark" aria-hidden="true">◆</div>
+      <div class="logo-mark" aria-hidden="true">C</div>
       <div>
-        <p class="font-display text-xl leading-none text-white">DM Studio</p>
+        <p class="font-display text-xl leading-none text-white">Click Bro</p>
         <p class="text-[10px] tracking-[0.22em] uppercase text-gold-300/70 mt-1.5">Instagram automations</p>
       </div>
     </div>
@@ -173,12 +189,20 @@
   </aside>
 
   <!-- ============ TOP BAR (mobile) ============ -->
-  <header class="lg:hidden sticky top-0 z-30 flex items-center justify-between px-4 h-14 bg-ink-950/85 backdrop-blur-xl border-b border-white/[0.06]">
-    <div class="flex items-center gap-2.5">
-      <div class="logo-mark !w-8 !h-8 !text-sm !rounded-[10px]" aria-hidden="true">◆</div>
-      <span class="font-display text-lg text-white">DM Studio</span>
+  <header class="lg:hidden sticky top-0 z-30 bg-ink-950/85 backdrop-blur-xl border-b border-white/[0.06]" style="padding-top: env(safe-area-inset-top)">
+    <div class="flex items-center justify-between px-4 h-14">
+      <button type="button" class="flex items-center gap-2.5" @click="go('home')" aria-label="Home">
+        <div class="logo-mark !w-8 !h-8 !text-base !rounded-[10px]" aria-hidden="true">C</div>
+        <span class="font-display text-lg text-white">Click Bro</span>
+      </button>
+      <div class="flex items-center gap-2">
+        <button type="button" x-show="canInstall" x-cloak class="btn-ghost rounded-lg px-3 py-1.5 text-xs" @click="install()">⤓ Install</button>
+        <button type="button" class="relative" @click="go('settings')" :aria-label="'Account @' + account">
+          <div class="pv-avatar !w-8 !h-8"></div>
+          <span class="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full border-2 border-ink-950" :class="connected ? 'bg-emerald-400' : (status ? 'bg-rose-400' : 'bg-slate-500')"></span>
+        </button>
+      </div>
     </div>
-    <button type="button" class="btn-gold rounded-lg px-3 py-1.5 text-xs" @click="newAutomation()">+ New</button>
   </header>
 
   <main class="flex-1 lg:pl-64 min-w-0">
@@ -195,6 +219,12 @@
             <button type="button" class="btn-gold rounded-2xl px-6 py-3.5 text-base" @click="newAutomation()">+ New Automation</button>
             <button type="button" class="btn-ghost rounded-2xl px-5 py-3.5 text-sm" @click="go('automations')">Meri automations</button>
           </div>
+        </div>
+
+        <div x-show="canInstall" x-cloak class="lg:hidden glass rounded-2xl p-4 flex items-center gap-3">
+          <img src="/admin/icons/icon-192.png" alt="" class="w-11 h-11 rounded-xl">
+          <div class="min-w-0 flex-1"><p class="text-sm text-white font-medium">Click Bro app install karo</p><p class="text-xs text-slate-400">Home screen se ek tap me khulega</p></div>
+          <button type="button" class="btn-gold rounded-xl px-4 py-2 text-sm shrink-0" @click="install()">Install</button>
         </div>
 
         <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
@@ -727,6 +757,31 @@
             </div>
           </div>
           <div class="glass rounded-2xl p-6">
+            <p class="text-xs uppercase tracking-[0.2em] text-slate-500 flex items-center gap-2">Instagram accounts <span class="tip tip-l" tabindex="0" data-tip="Har account ka token database me encrypted rehta hai. Webhook aate hi uske account se match karke usi ke rules chalte hain.">?</span></p>
+            <ul class="mt-4 space-y-3">
+              <template x-for="a in accounts" :key="a.id">
+                <li class="flex items-center gap-3">
+                  <div class="pv-avatar !w-8 !h-8"></div>
+                  <div class="min-w-0 flex-1">
+                    <p class="text-sm text-white truncate" x-text="'@' + (a.username || a.ig_user_id)"></p>
+                    <p class="text-[11px] text-slate-500" x-text="a.token_kind + ' token · encrypted'"></p>
+                  </div>
+                  <span class="badge" :class="a.primary ? 'badge-gold' : (a.enabled ? 'badge-ok' : 'badge-muted')" x-text="a.primary ? 'Primary' : (a.enabled ? 'Active' : 'Off')"></span>
+                </li>
+              </template>
+            </ul>
+            <p x-show="!accounts.length" class="text-sm text-slate-500 mt-4">Load ho raha hai…</p>
+          </div>
+          <div class="glass rounded-2xl p-6">
+            <p class="text-xs uppercase tracking-[0.2em] text-slate-500">Phone app</p>
+            <p x-show="isStandalone" class="text-sm text-emerald-300/90 mt-3">✓ Click Bro app mode me chal raha hai.</p>
+            <div x-show="!isStandalone">
+              <p class="text-sm text-slate-400 mt-3">Click Bro ko phone pe app ki tarah install karo. Home screen se seedha khulega.</p>
+              <button type="button" x-show="canInstall" class="btn-gold rounded-xl px-5 py-2.5 text-sm mt-4" @click="install()">⤓ Install Click Bro</button>
+              <p x-show="!canInstall" class="text-xs text-slate-500 mt-3 leading-relaxed"><b class="text-slate-300">Android (Chrome):</b> menu ⋮ → "Install app" / "Add to Home screen".<br><b class="text-slate-300">iPhone (Safari):</b> Share ⬆ → "Add to Home Screen".</p>
+            </div>
+          </div>
+          <div class="glass rounded-2xl p-6">
             <p class="text-xs uppercase tracking-[0.2em] text-slate-500">Session</p>
             <p class="text-sm text-slate-400 mt-3">Password badalna ho to Render me ADMIN_PASSWORD badlo. Isse sab devices se logout ho jayega.</p>
             <button type="button" class="btn-ghost rounded-xl px-4 py-2.5 text-sm mt-4" @click="logout()">Logout</button>
@@ -737,9 +792,19 @@
   </main>
 
   <!-- ============ BOTTOM NAV (mobile) ============ -->
-  <nav class="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-ink-950/90 backdrop-blur-xl border-t border-white/[0.06] grid grid-cols-4" style="padding-bottom: env(safe-area-inset-bottom)">
-    <template x-for="n in nav" :key="n.id">
-      <button type="button" @click="go(n.id)" class="flex flex-col items-center gap-1 py-2.5 text-[11px] transition-colors" :class="activeNav === n.id ? 'text-gold-300' : 'text-slate-500'">
+  <nav class="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-ink-950/90 backdrop-blur-xl border-t border-white/[0.06] grid grid-cols-5 items-end" style="padding-bottom: env(safe-area-inset-bottom)" aria-label="Main">
+    <template x-for="n in nav.slice(0, 2)" :key="n.id">
+      <button type="button" @click="go(n.id)" class="flex flex-col items-center gap-1 py-2.5 text-[11px] transition-colors" :class="activeNav === n.id ? 'text-gold-300' : 'text-slate-500'" :aria-current="activeNav === n.id ? 'page' : null">
+        <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" x-html="n.icon"></svg>
+        <span x-text="n.label"></span>
+      </button>
+    </template>
+    <button type="button" @click="newAutomation()" class="flex flex-col items-center gap-1 pb-2.5 text-[11px]" :class="view === 'wizard' && !editingId ? 'text-gold-300' : 'text-slate-400'" aria-label="New automation">
+      <span class="tab-new btn-gold" aria-hidden="true">+</span>
+      <span>New</span>
+    </button>
+    <template x-for="n in nav.slice(2)" :key="n.id">
+      <button type="button" @click="go(n.id)" class="flex flex-col items-center gap-1 py-2.5 text-[11px] transition-colors" :class="activeNav === n.id ? 'text-gold-300' : 'text-slate-500'" :aria-current="activeNav === n.id ? 'page' : null">
         <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" x-html="n.icon"></svg>
         <span x-text="n.label"></span>
       </button>
@@ -775,6 +840,7 @@ const EVENT_LABELS = {
   follow_gate: "Follow maanga", not_following: "Follow nahi kiya", follow_check_error: "Follow check fail",
   delivered: "Content deliver hua", deliver_failed: "Delivery fail", rule_missing: "Automation nahi mili",
   rule_off: "Automation off thi", comment_error: "Comment error", postback_error: "Button error",
+  account_unknown: "Anjaan account", webhook_error: "Webhook error",
   startup_check: "Bot start check", token_refreshed: "Token refresh", token_refresh_failed: "Token refresh fail",
 };
 
@@ -838,17 +904,24 @@ function studio() {
     steps: STEPS, step: 1, form: blankRule(), editingId: null, saving: false, errors: [], stepErr: [],
     showPreview: false, kwInput: "", suggested: ["prompt", "link", "pdf", "guide", "free"],
     healthResult: null, copied: false,
+    accounts: [], canInstall: !!window.__bip,
+    isStandalone: window.matchMedia("(display-mode: standalone)").matches || window.navigator.standalone === true,
 
     async init() {
       const v = (location.hash || "").slice(1);
       if (["home", "automations", "logs", "settings"].includes(v)) this.view = v;
       window.addEventListener("hashchange", () => {
         const h = (location.hash || "").slice(1);
+        if (h === "new") return this.newAutomation();
         if (["home", "automations", "logs", "settings"].includes(h) && h !== this.view) this.go(h);
       });
+      window.addEventListener("clickbro:installable", () => (this.canInstall = true));
+      window.addEventListener("appinstalled", () => { this.canInstall = false; this.toast("Click Bro install ho gaya 🎉"); });
       await Promise.allSettled([this.loadStats(), this.loadRules(), this.loadStatus()]);
       this.loading = false;
       if (this.view === "logs") this.loadLogs();
+      if (this.view === "settings") this.loadAccounts();
+      if (v === "new") this.newAutomation(); // app shortcut "New automation"
       this.$watch("step", () => this.$nextTick(() => this.scrollPreview()));
       this.$watch("showPreview", (on) => on && this.$nextTick(() => this.scrollPreview()));
     },
@@ -921,11 +994,12 @@ function studio() {
       if (v === "home") { this.loadStats(); this.loadRules(); }
       if (v === "automations") this.loadRules();
       if (v === "logs") this.loadLogs();
-      if (v === "settings") this.loadStatus();
+      if (v === "settings") { this.loadStatus(); this.loadAccounts(); }
     },
     async loadStats() { try { const d = await this.api("/api/admin/stats"); this.stats = d.stats; this.recent = d.recent; } catch (e) { this.toast(e.message, true); } },
     async loadRules() { try { this.rules = (await this.api("/api/admin/rules")).rules; } catch (e) { this.toast(e.message, true); } },
     async loadStatus() { try { this.status = await this.api("/api/admin/status"); } catch (e) { this.toast(e.message, true); } },
+    async loadAccounts() { try { this.accounts = (await this.api("/api/admin/accounts")).accounts; } catch (e) { this.toast(e.message, true); } },
     async loadLogs() {
       this.logsLoading = true;
       try { this.logs = (await this.api("/api/admin/logs?limit=100" + (this.logType ? "&type=" + encodeURIComponent(this.logType) : ""))).events; }
@@ -1165,6 +1239,14 @@ function studio() {
         const d = await r.json();
         this.healthResult = { ok: r.ok && d.ok, ms: Date.now() - t, uptime: d.uptime };
       } catch (_) { this.healthResult = { ok: false, ms: Date.now() - t }; }
+    },
+    async install() {
+      const p = window.__bip;
+      if (!p) return this.toast("Browser menu se install karo: ⋮ → Install app", true);
+      p.prompt();
+      try { await p.userChoice; } catch (_) {}
+      window.__bip = null;
+      this.canInstall = false;
     },
     async logout() {
       try { await fetch("/api/admin/logout", { method: "POST", credentials: "same-origin" }); } catch (_) {}
