@@ -1252,6 +1252,132 @@ function studio() {
       try { await fetch("/api/admin/logout", { method: "POST", credentials: "same-origin" }); } catch (_) {}
       location.href = "/admin";
     },
+    async exportCsv() {
+      const params = new URLSearchParams({ limit: "10000", offset: "0" });
+      if (this.contactsQ) params.set("q", this.contactsQ);
+      if (this.contactsGate !== "") params.set("gate", this.contactsGate);
+      if (this.contactsDelivered !== "") params.set("delivered", this.contactsDelivered);
+      if (this.contactsRule) params.set("rule", this.contactsRule);
+      const a = document.createElement("a");
+      a.href = "/api/admin/contacts.csv?" + params;
+      a.download = "contacts.csv";
+      a.click();
+      this.toast("CSV download ho raha hai");
+    },
+    toggleTheme() {
+      this.isDark = !this.isDark;
+      if (this.isDark) document.documentElement.setAttribute("data-theme", "dark");
+      else document.documentElement.removeAttribute("data-theme");
+      localStorage.setItem("clickbro_theme", this.isDark ? "dark" : "light");
+      this.$nextTick(() => this.drawCharts());
+    },
+    toggleDemo() {
+      this.demo = !this.demo;
+      if (this.demo) localStorage.setItem("clickbro_demo", "1"); else localStorage.removeItem("clickbro_demo");
+      if (this.demo) {
+        this.stats = demoStats();
+        this.trendData = demoTrend(this.range);
+        this.funnel = [{ k: "f1", v: this.stats.triggers, l: "Triggers" }, { k: "f2", v: this.stats.dms_sent, l: "DMs sent" }, { k: "f3", v: Math.floor(this.stats.dms_sent * 0.6), l: "Button clicks" }, { k: "f4", v: this.stats.delivered, l: "Delivered" }];
+        this.topReels = [{ media_id: "m1", caption: "Demo reel", triggers: 120 }, { media_id: "m2", caption: "Demo post", triggers: 85 }];
+        this.followersData = demoSnapshots();
+        this.followersLatest = this.followersData[this.followersData.length - 1]?.followers || 0;
+        this.contacts = demoContacts();
+        this.contactsTotal = 200; this.contactsGate = 67; this.contactsDelivered = 134;
+      }
+      this.$nextTick(() => this.drawCharts());
+    },
+
+    // ---- charts ----
+    drawCharts() {
+      this.drawTrend();
+      this.drawFollowers();
+      if (this.view === "analytics") this.drawAnaTrend();
+    },
+    drawTrend() {
+      const el = this.$refs.trendChart;
+      if (!el || !this.trendData.length) return;
+      const rect = el.getBoundingClientRect();
+      const W = rect.width, H = rect.height;
+      if (W < 10 || H < 10) return;
+      const pad = { t: 8, r: 8, b: 24, l: 32 };
+      const w = W - pad.l - pad.r, h = H - pad.t - pad.b;
+      const keys = ["comment_received", "dm_sent", "button_opened"];
+      const colors = ["#257de0", "#f47230", "#00b894"];
+      const maxVal = Math.max(1, ...this.trendData.flatMap((d) => keys.map((k) => Number(d[k]) || 0)));
+      const yScale = (v) => pad.t + h - ((v / maxVal) * h);
+      const xStep = (i) => pad.l + (i / Math.max(1, this.trendData.length - 1)) * w;
+      let svg = '<line x1="' + pad.l + '" y1="' + pad.t + '" x2="' + pad.l + '" y2="' + (pad.t + h) + '" stroke="#d8dae0" stroke-width=".5"/><line x1="' + pad.l + '" y1="' + (pad.t + h) + '" x2="' + (pad.l + w) + '" y2="' + (pad.t + h) + '" stroke="#d8dae0" stroke-width=".5"/>';
+      const yTicks = 4;
+      for (let i = 0; i <= yTicks; i++) {
+        const v = Math.round((maxVal / yTicks) * i);
+        const y = yScale(v);
+        svg += '<line x1="' + pad.l + '" y1="' + y + '" x2="' + (pad.l + w) + '" y2="' + y + '" stroke="#e8eaef" stroke-width=".5"/>';
+        svg += '<text x="' + (pad.l - 6) + '" y="' + (y + 3) + '" text-anchor="end" fill="#9aa0b2" font-size="10">' + v + '</text>';
+      }
+      keys.forEach((k, ki) => {
+        const pts = this.trendData.map((d, i) => ({ x: xStep(i), y: yScale(Number(d[k]) || 0) }));
+        if (pts.length > 1) {
+          let d = "M" + pts[0].x + " " + pts[0].y;
+          for (let i = 1; i < pts.length; i++) d += " L" + pts[i].x + " " + pts[i].y;
+          svg += '<path d="' + d + '" fill="none" stroke="' + colors[ki] + '" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>';
+          const last = pts[pts.length - 1];
+          svg += '<circle cx="' + last.x + '" cy="' + last.y + '" r="3.5" fill="' + colors[ki] + '"/>';
+        }
+      });
+      if (this.trendData.length > 1) {
+        const step = Math.max(1, Math.floor(this.trendData.length / 6));
+        for (let i = 0; i < this.trendData.length; i += step) {
+          const x = xStep(i);
+          svg += '<text x="' + x + '" y="' + (pad.t + h + 16) + '" text-anchor="middle" fill="#9aa0b2" font-size="9">' + (this.trendData[i].day || "").slice(5) + '</text>';
+        }
+      }
+      el.innerHTML = svg;
+    },
+    drawAnaTrend() {
+      const el = this.$refs.anaTrendChart;
+      if (!el) return;
+      const rect = el.getBoundingClientRect();
+      const W = rect.width, H = rect.height;
+      if (W < 10 || H < 10) return;
+      const pad = { t: 8, r: 8, b: 24, l: 32 };
+      const w = W - pad.l - pad.r, h = H - pad.t - pad.b;
+      const data = this.analyticsTrendData || [];
+      if (!data.length) { el.innerHTML = '<text x="' + (W / 2) + '" y="' + (H / 2) + '" text-anchor="middle" fill="#9aa0b2" font-size="12">No data</text>'; return; }
+      const vals = data.map((d) => Number(d.count) || 0);
+      const maxVal = Math.max(1, ...vals);
+      const yScale = (v) => pad.t + h - ((v / maxVal) * h);
+      const xStep = (i) => pad.l + (i / Math.max(1, data.length - 1)) * w;
+      let svg = '<line x1="' + pad.l + '" y1="' + (pad.t + h) + '" x2="' + (pad.l + w) + '" y2="' + (pad.t + h) + '" stroke="#d8dae0" stroke-width=".5"/>';
+      for (let i = 0; i <= 3; i++) { const v = Math.round((maxVal / 3) * i); svg += '<text x="' + (pad.l - 6) + '" y="' + (yScale(v) + 3) + '" text-anchor="end" fill="#9aa0b2" font-size="10">' + v + '</text>'; }
+      const pts = data.map((d, i) => ({ x: xStep(i), y: yScale(vals[i]) }));
+      let d = "M" + pts[0].x + " " + pts[0].y;
+      for (let i = 1; i < pts.length; i++) d += " L" + pts[i].x + " " + pts[i].y;
+      svg += '<path d="' + d + '" fill="none" stroke="#257de0" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>';
+      if (pts.length) { const last = pts[pts.length - 1]; svg += '<circle cx="' + last.x + '" cy="' + last.y + '" r="3.5" fill="#257de0"/>'; }
+      el.innerHTML = svg;
+    },
+    drawFollowers() {
+      const el = this.$refs.followersChart;
+      if (!el || !this.followersData.length) return;
+      const rect = el.getBoundingClientRect();
+      const W = rect.width, H = rect.height;
+      if (W < 10 || H < 10) return;
+      const pad = { t: 8, r: 8, b: 24, l: 32 };
+      const w = W - pad.l - pad.r, h = H - pad.t - pad.b;
+      const vals = this.followersData.map((d) => Number(d.followers) || 0);
+      const minV = Math.min(...vals), maxV = Math.max(...vals, minV + 1);
+      const yScale = (v) => pad.t + h - (((v - minV) / (maxV - minV)) * h);
+      const xStep = (i) => pad.l + (i / Math.max(1, this.followersData.length - 1)) * w;
+      let svg = '<line x1="' + pad.l + '" y1="' + (pad.t + h) + '" x2="' + (pad.l + w) + '" y2="' + (pad.t + h) + '" stroke="#d8dae0" stroke-width=".5"/>';
+      const pts = this.followersData.map((d, i) => ({ x: xStep(i), y: yScale(vals[i]) }));
+      let d = "M" + pts[0].x + " " + pts[0].y;
+      for (let i = 1; i < pts.length; i++) d += " L" + pts[i].x + " " + pts[i].y;
+      svg += '<path d="' + d + '" fill="none" stroke="#00b894" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>';
+      const last = pts[pts.length - 1];
+      svg += '<circle cx="' + last.x + '" cy="' + last.y + '" r="3.5" fill="#00b894"/>';
+      svg += '<text x="' + (pad.l - 6) + '" y="' + (last.y + 3) + '" text-anchor="end" fill="#00b894" font-size="10" font-weight="600">' + (maxV / 1000).toFixed(1) + 'K</text>';
+      el.innerHTML = svg;
+    },
   };
 }
 </script>

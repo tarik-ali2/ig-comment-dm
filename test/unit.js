@@ -5,6 +5,7 @@ const R = require("../lib/rules");
 const S = require("../lib/security");
 const { openStore, createStore } = require("../lib/store");
 const A = require("../lib/accounts");
+const AN = require("../lib/analytics");
 
 const tests = [];
 const test = (name, fn) => tests.push({ name, fn });
@@ -206,12 +207,13 @@ test("store: users + ig_accounts (token encrypted), upsert same id, seed ek baar
   assert.deepStrictEqual((await s.listRules({ accountId: other.id })).map((r) => r.id), ["ro"]);
   assert.ok(!(await s.listRules({ accountId: b1.account.id })).some((r) => r.id === "ro"));
   assert.strictEqual((await s.listRules()).length, seeded.length + 1, "bina filter sab");
-  await s.addEvent({ type: "dm_sent", ig_account_id: other.id });
-  await s.addEvent({ type: "dm_sent", ig_account_id: b1.account.id });
-  await s.addEvent({ type: "startup_check" }); // system event (bina account)
+  await s.recordEvent({ type: "dm_sent", ig_account_id: other.id });
+  await s.recordEvent({ type: "dm_sent", ig_account_id: b1.account.id });
+  await s.recordEvent({ type: "system" }); // system event (bina account)
   assert.strictEqual((await s.stats({ accountId: other.id })).dms_sent, 1);
   assert.strictEqual((await s.stats({ accountId: other.id })).automations, 1);
-  assert.deepStrictEqual((await s.listEvents({ accountId: other.id })).map((e) => e.type), ["startup_check", "dm_sent"]);
+  assert.deepStrictEqual((await s.listEvents({ accountId: other.id })).map((e) => e.type), ["system", "dm_sent"]);
+  assert.deepStrictEqual((await s.listEvents({ accountId: other.id, includeSystem: false })).map((e) => e.type), ["dm_sent"]);
   assert.strictEqual((await s.listEvents({ accountId: b1.account.id, type: "dm_sent" })).length, 1);
 
   await s.updateAccountToken(other.id, S.encryptToken(KEY, "IGAArefreshed"));
@@ -238,6 +240,8 @@ test("store: purana single-account DB migrate hota hai (rules/events safe, accou
     ok BOOLEAN NOT NULL DEFAULT TRUE, rule_id TEXT, username TEXT, igsid TEXT, detail TEXT)`);
   await pool.query("INSERT INTO rules (id, name, trigger_count) VALUES ('old1', 'Purani automation', 7)");
   await pool.query("INSERT INTO events (type) VALUES ('dm_sent')");
+  await pool.query("INSERT INTO events (type, rule_id) VALUES ('comment_matched', 'old1')");
+  await pool.query("INSERT INTO events (type, ok) VALUES ('dm_failed', false)");
 
   const s = createStore(pool, "memory");
   await s.migrate();
@@ -245,13 +249,138 @@ test("store: purana single-account DB migrate hota hai (rules/events safe, accou
   assert.strictEqual(seeded, 0, "purane rules hain to seed nahi");
   const rules = await s.listRules({ accountId: account.id });
   assert.deepStrictEqual(rules.map((r) => [r.id, r.trigger_count]), [["old1", 7]], "purana data safe + account ko mila");
+  assert.deepStrictEqual((await s.listEvents({ accountId: account.id })).map((e) => e.type).sort(), ["comment_received", "dm_sent", "error"], "purane event types naye naam");
+  // daily_stats naya bana -> purane events se bhar gaya
   assert.strictEqual((await s.stats({ accountId: account.id })).dms_sent, 1);
+  const rows = await s.dailyStats({ accountId: account.id, fromDay: "2000-01-01" });
+  assert.strictEqual(rows.find((r) => r.type === "comment_received").rule_id, "old1");
+  // dobara migrate/bootstrap: double count nahi
+  await s.migrate();
+  await s.bootstrap({ owner: { id: "u_owner" }, account: acctInput() });
+  assert.strictEqual((await s.stats({ accountId: account.id })).dms_sent, 1);
+});
+
+test("analytics helpers: din (IST), range, bot filter, CSV safe", () => {
+  assert.strictEqual(AN.dayKey(new Date("2026-12-06T20:00:00Z"), "Asia/Kolkata"), "2026-12-07", "IST me agla din");
+  assert.strictEqual(AN.dayKey(new Date("2026-12-06T18:29:00Z"), "Asia/Kolkata"), "2026-12-06");
+  assert.strictEqual(AN.dayStart("2026-12-07", "Asia/Kolkata").toISOString(), "2026-12-06T18:30:00.000Z");
+  const days = AN.rangeDays(7, new Date("2026-12-06T10:00:00Z"), "Asia/Kolkata");
+  assert.deepStrictEqual([days.length, days[0], days[6]], [7, "2026-11-30", "2026-12-06"]);
+  assert.strictEqual(AN.parseRange("90"), 90);
+  assert.strictEqual(AN.parseRange("5"), 30, "galat range = 30");
+  const chrome = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/124 Mobile Safari/537.36";
+  const igApp = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 Instagram 320.0.0.0";
+  assert.strictEqual(AN.isBot("GET", chrome), false);
+  assert.strictEqual(AN.isBot("GET", igApp), false, "Instagram in-app browser asli click");
+  assert.strictEqual(AN.isBot("HEAD", chrome), true, "HEAD = bot");
+  assert.strictEqual(AN.isBot("GET", "facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)"), true);
+  assert.strictEqual(AN.isBot("GET", "Instagram 219.0.0.12.117 Android"), true, "bina Mozilla Instagram fetcher");
+  assert.strictEqual(AN.isBot("GET", "meta-externalagent/1.1"), true);
+  assert.strictEqual(AN.isBot("GET", ""), true, "khaali UA");
+  assert.strictEqual(AN.csvCell("=HYPERLINK(1)"), "'=HYPERLINK(1)", "formula injection");
+  assert.strictEqual(AN.csvCell('a,"b"'), '"a,""b"""');
+  assert.strictEqual(AN.toCsv(["a", "b"], [[1, null]]), "a,b\r\n1,\r\n");
+});
+
+test("analytics: KPI, funnel %, trend, top automations/reels, followers change", () => {
+  const days = ["2026-12-01", "2026-12-02"];
+  const rows = [
+    { day: "2026-12-01", rule_id: "r1", media_id: "m1", type: "comment_received", count: 10 },
+    { day: "2026-12-02", rule_id: "r1", media_id: "m1", type: "comment_received", count: 10 },
+    { day: "2026-12-02", rule_id: "r2", media_id: "m2", type: "comment_received", count: 5 },
+    { day: "2026-12-01", rule_id: "r1", media_id: "m1", type: "dm_sent", count: 18 },
+    { day: "2026-12-02", rule_id: "r1", media_id: "", type: "button_opened", count: 15 },
+    { day: "2026-12-02", rule_id: "r1", media_id: "", type: "follow_check_passed", count: 9 },
+    { day: "2026-12-02", rule_id: "r1", media_id: "", type: "delivered", count: 12 },
+    { day: "2026-12-02", rule_id: "r1", media_id: "", type: "link_clicked", count: 3 },
+    { day: "2026-11-01", rule_id: "r1", media_id: "", type: "link_clicked", count: 99 }, // range se bahar: trend me nahi
+    { day: "2026-12-02", rule_id: "", media_id: "", type: "system", count: 4 }, // untracked: ignore
+  ];
+  const a = AN.buildAnalytics({
+    days, rows, contacts: { leads: 7, gate_hit: 8, gate_gained: 2 },
+    snapshots: [{ day: "2026-12-02", followers_count: 1050 }, { day: "2026-12-01", followers_count: 1000 }],
+    rules: [{ id: "r1", name: "Guide", post_id: "m1", post_meta: { thumbnail_url: "https://cdn/t.jpg" } }],
+  });
+  assert.strictEqual(a.kpis.comments, 25);
+  assert.strictEqual(a.kpis.delivered, 12);
+  assert.strictEqual(a.kpis.clicks, 102, "KPI me jo rows aayi sab (query hi range filter karti hai)");
+  assert.deepStrictEqual(a.kpis.gate, { hit: 8, gained: 2, rate: 25 });
+  assert.strictEqual(a.kpis.leads, 7);
+  assert.deepStrictEqual(a.kpis.followers, { now: 1050, change: 50, since: "2026-12-01" });
+  assert.deepStrictEqual(a.trend.map((t) => t.comments), [10, 15]);
+  assert.deepStrictEqual(a.funnel.map((f) => f.value), [25, 15, 9, 12, 102]);
+  assert.strictEqual(a.funnel[1].of_prev, 60);
+  assert.strictEqual(a.funnel[0].of_prev, null);
+  assert.strictEqual(a.topAutomations[0].rule_id, "r1");
+  assert.strictEqual(a.topAutomations[0].name, "Guide");
+  assert.strictEqual(a.topAutomations.find((t) => t.rule_id === "r2").exists, false, "delete hui automation");
+  assert.deepStrictEqual(a.topReels.map((r) => r.media_id), ["m1", "m2"]);
+  assert.strictEqual(a.topReels[0].post_meta.thumbnail_url, "https://cdn/t.jpg");
+  const empty = AN.buildAnalytics({ days, rows: [], contacts: {}, snapshots: [], rules: [] });
+  assert.deepStrictEqual([empty.kpis.gate.rate, empty.kpis.followers.now, empty.kpis.followers.change], [null, null, null], "data nahi to null, 0% nahi");
+});
+
+test("store: contacts (follow-gate se aaya), tracked link dedupe, snapshots, daily stats", async () => {
+  let day = "2026-12-05";
+  const s = openStore({ today: () => day });
+  await s.migrate();
+  const { account } = await s.bootstrap({ owner: { id: "u_owner" }, account: acctInput() });
+  const A1 = account.id;
+  const ev = (type, igsid, extra = {}) => s.contactEvent(type, { accountId: A1, igsid, ...extra });
+
+  await ev("comment_received", "u1", { username: "alice", ruleId: "r1" });
+  await ev("comment_received", "u1", { username: "", ruleId: "r2" });
+  await ev("follow_check_passed", "u1"); // pehle fail nahi hua -> gate se nahi aaya
+  let c = (await s.listContacts({ accountId: A1 })).contacts[0];
+  assert.deepStrictEqual([c.username, c.comments, c.first_rule_id, c.last_rule_id, c.followed_via_gate], ["alice", 2, "r1", "r2", false]);
+
+  await ev("comment_received", "u2", { username: "bob", ruleId: "r1" });
+  await ev("follow_check_failed", "u2");
+  await ev("follow_check_failed", "u2");
+  await ev("follow_check_passed", "u2");
+  await ev("delivered", "u2");
+  await ev("link_clicked", "u2");
+  c = (await s.listContacts({ accountId: A1, q: "@bo" })).contacts[0];
+  assert.ok(c.followed_via_gate && c.gate_passed_at && c.gate_failed_at, "fail -> pass = gate se aaya");
+  assert.deepStrictEqual([c.delivered, c.clicks], [1, 1]);
+  assert.strictEqual((await s.listContacts({ accountId: A1, gate: true })).total, 1);
+  assert.strictEqual((await s.listContacts({ accountId: A1, delivered: true })).total, 1);
+  assert.strictEqual((await s.listContacts({ accountId: A1, ruleId: "r2" })).total, 1);
+  assert.strictEqual((await s.listContacts({ accountId: "other" })).total, 0, "dusre account ke contacts nahi");
+  assert.strictEqual((await s.listContacts({ accountId: A1, q: "%" })).total, 2);
+  assert.strictEqual((await s.listContacts({ accountId: A1, limit: 1, offset: 1 })).contacts.length, 1);
+  assert.deepStrictEqual(await s.contactStats({ accountId: A1, from: new Date(Date.now() - 3600e3) }), { leads: 2, gate_hit: 1, gate_gained: 1 });
+  assert.deepStrictEqual(await s.contactStats({ accountId: A1, from: new Date(Date.now() + 3600e3) }), { leads: 0, gate_hit: 0, gate_gained: 0 });
+  assert.strictEqual(await s.contactEvent("delivered", { accountId: A1, igsid: "" }), null, "bina igsid kuch nahi");
+
+  await s.createLink({ code: "abc12345", accountId: A1, ruleId: "r1", igsid: "u2", url: "https://example.com/x" });
+  assert.strictEqual((await s.getLink("abc12345")).url, "https://example.com/x");
+  assert.ok(await s.registerClick("abc12345", 10000), "pehla click gina");
+  assert.strictEqual(await s.registerClick("abc12345", 10000), null, "10 sec ke andar dobara nahi");
+  assert.ok(await s.registerClick("abc12345", 0), "dedupe window ke baad gina");
+  assert.strictEqual((await s.getLink("abc12345")).clicks, 2);
+  assert.strictEqual(await s.getLink("nope"), null);
+
+  assert.strictEqual(await s.hasSnapshot(A1), false);
+  await s.saveSnapshot({ accountId: A1, followers: 100, media: 9 });
+  await s.saveSnapshot({ accountId: A1, followers: 101, media: 9 }); // same din = update
+  day = "2026-12-06";
+  await s.saveSnapshot({ accountId: A1, followers: 120, media: 10 });
+  assert.ok(await s.hasSnapshot(A1, "2026-12-05"));
+  assert.deepStrictEqual((await s.listSnapshots(A1, "2026-12-01")).map((x) => [x.day, x.followers_count]), [["2026-12-05", 101], ["2026-12-06", 120]]);
+
+  await s.recordEvent({ type: "comment_received", ig_account_id: A1, rule_id: "r1", media_id: "m1" });
+  await s.recordEvent({ type: "comment_received", ig_account_id: A1, rule_id: "r1", media_id: "m1" });
+  await s.recordEvent({ type: "system", ig_account_id: A1 }); // untracked: rollup me nahi
+  const rows = await s.dailyStats({ accountId: A1, fromDay: "2026-12-06" });
+  assert.deepStrictEqual(rows.map((r) => [r.day, r.type, r.count]), [["2026-12-06", "comment_received", 2]]);
+  assert.strictEqual((await s.dailyStats({ accountId: A1, fromDay: "2026-12-06", ruleId: "r9" })).length, 0);
 });
 
 test("store: CRUD, trigger count, events filter, stats, prune", async () => {
   const s = openStore({});
   await s.migrate();
-  await s.bootstrap({ owner: { id: "u_owner" }, account: acctInput() });
+  const { account: crudAcct } = await s.bootstrap({ owner: { id: "u_owner" }, account: acctInput() });
 
   const created = await s.createRule("r1", { ...base({ post_meta: { thumbnail_url: "https://cdn/t.jpg" } }), enabled: true, draft: false });
   assert.deepStrictEqual(created.keywords, ["prompt"]);
@@ -266,12 +395,13 @@ test("store: CRUD, trigger count, events filter, stats, prune", async () => {
   await s.incrementTrigger("r1"); await s.incrementTrigger("r1");
   assert.strictEqual((await s.getRule("r1")).trigger_count, 2);
 
-  await s.addEvent({ type: "dm_sent", rule_id: "r1", username: "u1" });
-  await s.addEvent({ type: "dm_failed", ok: false, detail: "boom" });
-  await s.addEvent({ type: "delivered", rule_id: "r1" });
-  assert.deepStrictEqual((await s.listEvents()).map((e) => e.type), ["delivered", "dm_failed", "dm_sent"]);
-  assert.deepStrictEqual((await s.listEvents({ type: "errors" })).map((e) => e.type), ["dm_failed"]);
+  await s.recordEvent({ type: "dm_sent", rule_id: "r1", username: "u1", ig_account_id: crudAcct.id });
+  await s.recordEvent({ type: "error", ok: false, detail: "boom", ig_account_id: crudAcct.id });
+  await s.recordEvent({ type: "delivered", rule_id: "r1", ig_account_id: crudAcct.id });
+  assert.deepStrictEqual((await s.listEvents()).map((e) => e.type), ["delivered", "error", "dm_sent"]);
+  assert.deepStrictEqual((await s.listEvents({ type: "errors" })).map((e) => e.type), ["error"]);
   assert.strictEqual((await s.listEvents({ type: "dm_sent" })).length, 1);
+  assert.deepStrictEqual((await s.listEvents({ ruleId: "r1" })).map((e) => e.type), ["delivered", "dm_sent"], "automation filter");
   assert.strictEqual((await s.listEvents({ limit: 2 })).length, 2);
   assert.strictEqual((await s.listEvents({ limit: "1; DROP TABLE rules" })).length, 1, "limit injection-safe");
 

@@ -11,6 +11,7 @@ const { openStore } = require("./lib/store");
 const { makeRedactor, dbPassword, tokenKey, encryptToken, decryptToken, fingerprint } = require("./lib/security");
 const { tokenKind, graphTarget, resolveAccount, publicAccount } = require("./lib/accounts");
 const { createAdmin } = require("./lib/admin");
+const { CONTACT_TYPES, dayKey, isBot } = require("./lib/analytics");
 
 const { APP_SECRET, VERIFY_TOKEN, IG_ACCESS_TOKEN, IG_USER_ID, PORT = 3000, DATABASE_URL, ADMIN_PASSWORD, TOKEN_ENC_KEY } = process.env;
 
@@ -106,14 +107,22 @@ function ready(ms = 20000) {
   });
 }
 
-function event(type, { account, rule, ok = true, username, igsid, detail } = {}) {
+// Tracked types: comment_received, public_reply_sent, dm_sent, button_opened, follow_check_failed,
+// follow_check_passed, delivered, link_clicked, error (+ "system" for startup/token). Event + daily rollup + contact update.
+function event(type, { account, rule, ok = true, username, igsid, mediaId, detail } = {}) {
+  const accountId = (account && account.id) || (rule && rule.ig_account_id) || null;
   ready()
-    .then(() => store.addEvent({
-      type, ok, ig_account_id: (account && account.id) || (rule && rule.ig_account_id) || null,
-      rule_id: rule && rule.id, username, igsid, detail: detail == null ? null : redact(detail).slice(0, 500),
-    }))
+    .then(async () => {
+      await store.recordEvent({
+        type, ok: type === "error" ? false : ok, ig_account_id: accountId, rule_id: rule && rule.id, media_id: mediaId,
+        username, igsid, detail: detail == null ? null : redact(detail).slice(0, 500),
+      });
+      if (CONTACT_TYPES.has(type) && accountId && igsid)
+        await store.contactEvent(type, { accountId, igsid, username, ruleId: rule && rule.id });
+    })
     .catch((e) => logErr("[event]", e.message));
 }
+const fail = (where, opts, message) => event("error", { ...opts, detail: `${where}: ${message}` });
 
 async function refreshToken() {
   await ready().catch(() => {}); // DB / account load ke beech refresh na ho (warna naya token kho sakta hai)
@@ -134,10 +143,10 @@ async function refreshToken() {
     if (target.id) await store.updateAccountToken(target.id, encryptToken(ENC_KEY, target.token)).catch((e) => logErr("[token] DB save fail:", e.message));
     const days = Math.round((d.expires_in || 0) / 86400);
     log(`[token] refreshed, valid ~${days} din`);
-    event("token_refreshed", { account: target, detail: `~${days} din valid` });
+    event("system", { account: target, detail: `Token refresh: ~${days} din valid` });
   } catch (e) {
     logErr("[token] refresh fail (token 24 ghante se purana aur expire nahi hona chahiye):", e.message);
-    event("token_refresh_failed", { account: acct, ok: false, detail: e.message });
+    fail("Token refresh fail", { account: acct }, e.message);
   }
 }
 
@@ -212,11 +221,32 @@ async function followGateMsg(acct, rule, textOverride) {
   ]);
 }
 
-function stepMessage(step, rule) {
+// ---------- tracked links ----------
+// public URL: PUBLIC_URL > Render ka RENDER_EXTERNAL_URL > jis host pe signed webhook aaya
+let webhookBase = "";
+const publicBase = () => (process.env.PUBLIC_URL || process.env.RENDER_EXTERNAL_URL || webhookBase || "").replace(/\/+$/, "");
+const newCode = () => crypto.randomBytes(6).toString("base64url").replace(/[-_]/g, "x");
+
+// link button ka URL -> https://<host>/r/<code> (click count ke liye). DB/host na mile to seedha asli link.
+async function trackedUrl(acct, rule, igsid, url) {
+  const base = publicBase();
+  if (!base || !acct.id) return url;
+  try {
+    const code = newCode();
+    await store.createLink({ code, accountId: acct.id, ruleId: rule.id, igsid, url });
+    return `${base}/r/${code}`;
+  } catch (e) {
+    logErr("[link]", e.message);
+    return url;
+  }
+}
+
+async function stepMessage(step, rule, acct, igsid) {
   if (step.type === "text") return step.text ? { text: step.text } : null;
   if (step.type === "link_button" || step.type === "button") {
     if (!step.url) return null;
-    const url = rule.utm ? addUtm(step.url, rule.name) : step.url;
+    const dest = rule.utm ? addUtm(step.url, rule.name) : step.url;
+    const url = await trackedUrl(acct, rule, igsid, dest);
     return buttonMsg(step.text || "👇", [{ type: "web_url", url, title: (step.title || "Open").slice(0, 20) }]);
   }
   if (["image", "video", "audio", "file"].includes(step.type) && step.url)
@@ -227,17 +257,17 @@ function stepMessage(step, rule) {
 async function deliver(acct, igsid, rule) {
   let sent = 0, failed = 0;
   for (const step of rule.delivery_steps || []) {
-    const msg = stepMessage(step, rule);
+    const msg = await stepMessage(step, rule, acct, igsid);
     if (!msg) continue;
     try { await send(acct, { id: igsid }, msg); sent++; }
     catch (e) {
       failed++;
       logErr("[deliver]", step.type, e.message);
-      event("deliver_failed", { rule, igsid, ok: false, detail: `${step.type}: ${e.message}` });
+      fail(`Delivery fail (${step.type})`, { rule, igsid }, e.message);
     }
     await sleep(700);
   }
-  event("delivered", { rule, igsid, ok: failed === 0, detail: `${sent} message bheje${failed ? `, ${failed} fail` : ""}` });
+  if (sent) event("delivered", { rule, igsid, detail: `${sent} message bheje${failed ? `, ${failed} fail` : ""}` });
 }
 
 // ---------- event handlers ----------
@@ -250,8 +280,10 @@ async function handleComment(acct, c) {
   if (!rule) return;
   log(`[match] ${rule.id} @${from.username}: ${text}`);
   const username = from.username || "";
+  const mediaId = media && media.id;
+  const who = { rule, username, igsid: from.id, mediaId };
   store.incrementTrigger(rule.id).catch((e) => logErr("[trigger_count]", e.message));
-  event("comment_matched", { rule, username, detail: String(text || "").slice(0, 200) });
+  event("comment_received", { ...who, detail: String(text || "").slice(0, 200) });
 
   // Public reply (@mention) aur DM dono TURANT, parallel me
   const tasks = [send(acct, { comment_id: commentId }, openingMsg(rule))];
@@ -259,11 +291,11 @@ async function handleComment(acct, c) {
     tasks.push(publicReply(acct, commentId, fill(pick(rule.public_replies), { username })));
 
   const [dm, pub] = await Promise.allSettled(tasks);
-  if (dm.status === "fulfilled") { log(`[dm sent] @${username}`); event("dm_sent", { rule, username }); }
-  else { logErr(`[dm failed] ${dm.reason.message}`); event("dm_failed", { rule, username, ok: false, detail: dm.reason.message }); }
+  if (dm.status === "fulfilled") { log(`[dm sent] @${username}`); event("dm_sent", who); }
+  else { logErr(`[dm failed] ${dm.reason.message}`); fail("DM fail", who, dm.reason.message); }
   if (pub) {
-    if (pub.status === "fulfilled") { log("[public reply sent]"); event("public_reply_sent", { rule, username }); }
-    else { logErr(`[public reply failed] ${pub.reason.message}`); event("public_reply_failed", { rule, username, ok: false, detail: pub.reason.message }); }
+    if (pub.status === "fulfilled") { log("[public reply sent]"); event("public_reply_sent", who); }
+    else { logErr(`[public reply failed] ${pub.reason.message}`); fail("Public reply fail", who, pub.reason.message); }
   }
 }
 
@@ -279,19 +311,22 @@ async function handlePostback(acct, ev) {
   const rule = found && (!found.ig_account_id || found.ig_account_id === acct.id) ? found : null;
   if (!rule) {
     logErr("[postback] rule not found:", ruleId);
-    return event("rule_missing", { account: acct, igsid, ok: false, detail: `Button ki automation nahi mili (${ruleId})` });
+    return fail("Automation nahi mili", { account: acct, igsid }, `button wali automation (${ruleId}) delete ho chuki`);
   }
   if (!rule.enabled || rule.draft) {
     log(`[postback] ${rule.id} off hai, skip`);
-    return event("rule_off", { rule, igsid, ok: false, detail: "Automation off hai, button ignore kiya" });
+    return fail("Automation off", { rule, igsid }, "button dabaya gaya par automation off hai, kuch nahi bheja");
   }
 
   if (action === "OPEN") {
+    event("button_opened", { rule, igsid });
     if (rule.require_follow) {
       // pehle hi follow kar chuka hai to seedha de do
-      try { if (await isFollowing(acct, igsid)) return deliver(acct, igsid, rule); } catch (_) {}
+      let already = false;
+      try { already = await isFollowing(acct, igsid); } catch (_) {}
+      if (already) { event("follow_check_passed", { rule, igsid, detail: "Pehle se follower" }); return deliver(acct, igsid, rule); }
       await send(acct, { id: igsid }, await followGateMsg(acct, rule));
-      return event("follow_gate", { rule, igsid, detail: "Follow karne ko bola" });
+      return event("follow_check_failed", { rule, igsid, detail: "Follow nahi tha, follow karne ko bola" });
     }
     return deliver(acct, igsid, rule);
   }
@@ -301,11 +336,11 @@ async function handlePostback(acct, ev) {
     try { following = await isFollowing(acct, igsid); }
     catch (e) {
       logErr("[follow check]", e.message);
-      event("follow_check_error", { rule, igsid, ok: false, detail: e.message });
+      fail("Follow check fail", { rule, igsid }, e.message);
     }
-    if (following) return deliver(acct, igsid, rule);
+    if (following) { event("follow_check_passed", { rule, igsid, detail: "Follow ho gaya" }); return deliver(acct, igsid, rule); }
     await send(acct, { id: igsid }, await followGateMsg(acct, rule, rule.not_followed_message));
-    event("not_following", { rule, igsid, detail: "Follow nahi mila, dobara bola" });
+    event("follow_check_failed", { rule, igsid, detail: "Abhi bhi follow nahi, dobara bola" });
   }
 }
 
@@ -326,7 +361,7 @@ async function handleEntry(entry) {
   const { account: acct, matched } = resolveAccount([...accounts.values()], entry.id);
   if (!acct) {
     log(`[webhook] account ${entry.id} connected nahi hai, skip`);
-    return event("account_unknown", { ok: false, detail: `Webhook account ${entry.id} connected nahi hai` });
+    return fail("Anjaan account", {}, `webhook account ${entry.id} connected nahi hai`);
   }
   if (!matched && entry.id && !warnedFallback) {
     warnedFallback = true;
@@ -334,23 +369,48 @@ async function handleEntry(entry) {
   }
   for (const ch of comments) handleComment(acct, ch.value).catch((e) => {
     logErr("[comment]", e.message);
-    event("comment_error", { account: acct, ok: false, detail: e.message });
+    fail("Comment error", { account: acct }, e.message);
   });
   for (const ev of postbacks) handlePostback(acct, ev).catch((e) => {
     logErr("[postback]", e.message);
-    event("postback_error", { account: acct, ok: false, igsid: ev.sender && ev.sender.id, detail: e.message });
+    fail("Button error", { account: acct, igsid: ev.sender && ev.sender.id }, e.message);
   });
 }
 
 app.post("/webhook", (req, res) => {
   if (!verifySignature(req)) return res.sendStatus(401);
   res.sendStatus(200);
+  webhookBase = `${req.protocol}://${req.get("host")}`; // sirf signed request ka host (tracked links ke liye)
   const body = req.body;
   if (body.object !== "instagram") return;
   for (const entry of body.entry || []) handleEntry(entry).catch((e) => {
     logErr("[webhook]", e.message);
-    event("webhook_error", { ok: false, detail: e.message });
+    fail("Webhook error", {}, e.message);
   });
+});
+
+// ---------- tracked link click (public) ----------
+const LINK_404 = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Link nahi mila</title>
+<body style="margin:0;min-height:100vh;display:grid;place-items:center;background:#FAF8F4;color:#1F1B16;font-family:system-ui,sans-serif;padding:16px">
+<p>Ye link ab kaam nahi karta.</p></body>`;
+app.get("/r/:code", async (req, res) => {
+  const code = String(req.params.code || "");
+  if (!/^[A-Za-z0-9]{6,16}$/.test(code)) return res.status(404).type("html").send(LINK_404);
+  try {
+    await ready();
+    const link = await store.getLink(code);
+    if (!link) return res.status(404).type("html").send(LINK_404);
+    // crawler / preview / HEAD ko click nahi ginte; same contact ka 10 sec me dobara click bhi nahi
+    if (!isBot(req.method, req.get("user-agent"))) {
+      const counted = await store.registerClick(code, 10000);
+      if (counted) event("link_clicked", { account: { id: link.ig_account_id }, rule: link.rule_id ? { id: link.rule_id, ig_account_id: link.ig_account_id } : null, igsid: link.igsid });
+    }
+    res.set({ "Cache-Control": "no-store", "Referrer-Policy": "no-referrer", "X-Robots-Tag": "noindex" });
+    res.redirect(302, link.url);
+  } catch (e) {
+    logErr("[link]", e.message);
+    res.status(503).type("html").send(LINK_404.replace("Ye link ab kaam nahi karta.", "Thodi der me dobara try karo."));
+  }
 });
 
 app.get("/", (_req, res) => res.send("Click Bro — IG comment->DM bot running ✅"));
@@ -411,10 +471,28 @@ async function verifyAccount() {
       if (acct.id) store.setAccountUsername(acct.id, d.username).catch(() => {});
     }
     log(`[startup] token OK -> @${d.username || "?"} (${acct.kind === "EAA" ? "Unified/EAA, graph.facebook.com" : "Instagram login, graph.instagram.com"})${ok ? "" : "  WARNING: IG_USERNAME match nahi karta"}`);
-    event("startup_check", { account: acct, detail: `token OK -> @${d.username || "?"}` });
+    event("system", { account: acct, detail: `Bot start: token OK -> @${d.username || "?"}` });
   } catch (e) {
     logErr("[startup] TOKEN/ID CHECK FAIL:", e.message);
-    event("startup_check", { account: acct, ok: false, detail: `TOKEN/ID CHECK FAIL: ${e.message}` });
+    fail("Bot start: token/ID check fail", { account: acct }, e.message);
+  }
+}
+
+// ---------- roz ka follower snapshot (growth chart) ----------
+async function snapshotFollowers() {
+  try { await ready(); } catch (_) { return; }
+  const day = dayKey();
+  for (const acct of accounts.values()) {
+    if (!acct.enabled) continue;
+    try {
+      if (await store.hasSnapshot(acct.id, day)) continue;
+      const d = await graph(acct, "GET", `/${acct.ig_user_id}?fields=followers_count,media_count,username`);
+      if (d.followers_count == null) continue;
+      await store.saveSnapshot({ accountId: acct.id, day, followers: d.followers_count, media: d.media_count });
+      log(`[followers] @${d.username || acct.username}: ${d.followers_count}`);
+    } catch (e) {
+      logErr("[followers]", e.message);
+    }
   }
 }
 
@@ -424,6 +502,9 @@ app.listen(PORT, () => {
   log(`Server on :${PORT}`);
   if (!ADMIN_PASSWORD) log("[admin] ADMIN_PASSWORD nahi hai -> /admin dashboard band");
   setTimeout(verifyAccount, 500);
+  // har 6 ghante check, din me ek hi snapshot save hota hai
+  setTimeout(snapshotFollowers, Number(process.env.FOLLOWER_SNAPSHOT_DELAY_MS || 15000));
+  setInterval(snapshotFollowers, 6 * 3600 * 1000);
   setTimeout(pruneEvents, 10 * 1000);
   setInterval(pruneEvents, 24 * 3600 * 1000); // events 90 din tak rakhte hain
   if (tokenKind(IG_ACCESS_TOKEN) === "IGAA") {
