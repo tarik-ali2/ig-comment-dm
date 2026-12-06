@@ -10,12 +10,12 @@ const { matchRule, addUtm } = require("./lib/rules");
 const { openStore } = require("./lib/store");
 const { makeRedactor, dbPassword, tokenKey, encryptToken, decryptToken, fingerprint } = require("./lib/security");
 const { tokenKind, graphTarget, resolveAccount, publicAccount } = require("./lib/accounts");
-const { createAdmin } = require("./lib/admin");
+const { createAdmin, createSession, getSession, SESSION_COOKIE } = require("./lib/admin");
 const { CONTACT_TYPES, dayKey, isBot } = require("./lib/analytics");
 
 const { APP_SECRET, VERIFY_TOKEN, IG_ACCESS_TOKEN, IG_USER_ID, PORT = 3000, DATABASE_URL, ADMIN_PASSWORD, TOKEN_ENC_KEY } = process.env;
 
-for (const [k, v] of Object.entries({ APP_SECRET, VERIFY_TOKEN, IG_ACCESS_TOKEN, IG_USER_ID })) {
+for (const [k, v] of Object.entries({ APP_SECRET, VERIFY_TOKEN, IG_ACCESS_TOKEN, IG_USER_ID, ADMIN_PASSWORD })) {
   if (!v) { console.error(`Missing env: ${k}`); process.exit(1); }
 }
 
@@ -151,8 +151,79 @@ async function refreshToken() {
 }
 
 const app = express();
-app.set("trust proxy", 1); // Render proxy ke peeche https/secure cookie sahi pehchane
+app.set("trust proxy", 1);
 app.use(express.json({ limit: "200kb", verify: (req, _res, buf) => { req.rawBody = buf; } }));
+
+// ---------- auth routes ----------
+app.post("/auth/register", async (req, res) => {
+  try {
+    const { email, password, name, inviteCode } = req.body || {};
+    if (!email || !password) return res.status(400).json({ error: "Email aur password chahiye" });
+    if (password.length < 6) return res.status(400).json({ error: "Password kam se kam 6 character ka hona chahiye" });
+    const existing = await store.findUserByEmail(email);
+    if (existing) return res.status(409).json({ error: "Ye email pehle se registered hai" });
+    // invite code check
+    let role = "user";
+    if (inviteCode) {
+      const admin = await store.findUserByInviteCode(inviteCode);
+      if (!admin) return res.status(400).json({ error: "Galat invite code" });
+      role = "user";
+    }
+    const user = await store.createUser({ email, password, name: name || email.split("@")[0], role });
+    const token = createSession(user);
+    res.cookie(SESSION_COOKIE, token, { httpOnly: true, secure: process.env.NODE_ENV !== "development", sameSite: "lax", maxAge: 30 * 86400000 });
+    res.json({ user: { id: user.id, email: user.email, name: user.name, role: user.role } });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+app.post("/auth/login", async (req, res) => {
+  try {
+    const { email, password } = req.body || {};
+    if (!email || !password) return res.status(400).json({ error: "Email aur password chahiye" });
+    const user = await store.verifyPassword(email, password);
+    if (!user) return res.status(401).json({ error: "Galat email ya password" });
+    const token = createSession(user);
+    res.cookie(SESSION_COOKIE, token, { httpOnly: true, secure: process.env.NODE_ENV !== "development", sameSite: "lax", maxAge: 30 * 86400000 });
+    res.json({ user: { id: user.id, email: user.email, name: user.name, role: user.role } });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+app.post("/auth/logout", (req, res) => {
+  res.clearCookie(SESSION_COOKIE);
+  res.json({ ok: true });
+});
+
+app.get("/auth/me", (req, res) => {
+  const user = getSession(req);
+  if (!user) return res.status(401).json({ error: "Login karo" });
+  res.json({ user });
+});
+
+// ---------- Meta OAuth: Connect Instagram ----------
+app.get("/auth/instagram", (req, res) => {
+  const state = crypto.randomBytes(16).toString("hex");
+  req.session_oauth_state = state;
+  const redirectUri = `${publicBase() || `${req.protocol}://${req.get("host")}`}/auth/instagram/callback`;
+  const url = `https://www.facebook.com/v18.0/dialog/oauth?client_id=${APP_SECRETS[0]}&redirect_uri=${encodeURIComponent(redirectUri)}&state=${state}&scope=instagram_basic,instagram_manage_messages,pages_show_list,pages_messaging`;
+  res.redirect(url);
+});
+
+app.get("/auth/instagram/callback", async (req, res) => {
+  try {
+    const { code, state } = req.query;
+    if (!code) return res.redirect("/admin#settings?error=no_code");
+    const redirectUri = `${publicBase() || `${req.protocol}://${req.get("host")}`}/auth/instagram/callback`;
+    const tokenR = await fetch(`https://graph.facebook.com/v18.0/oauth/access_token?client_id=${APP_SECRETS[0]}&client_secret=${APP_SECRETS[1] || APP_SECRETS[0]}&redirect_uri=${encodeURIComponent(redirectUri)}&code=${code}`);
+    const tokenData = await tokenR.json();
+    if (!tokenData.access_token) return res.redirect("/admin#settings?error=token_fail");
+    // get user's IG accounts via pages
+    const pagesR = await fetch(`https://graph.facebook.com/v18.0/me/accounts?access_token=${tokenData.access_token}`);
+    const pagesData = await pagesR.json();
+    res.redirect("/admin#settings?instagram=connected");
+  } catch (e) {
+    res.redirect("/admin#settings?error=callback_fail");
+  }
+});
 
 // ---------- helpers ----------
 const seen = new Map();
@@ -418,6 +489,28 @@ app.get("/privacy", (_req, res) =>
   res.send("Privacy Policy: Ye bot sirf comment aur DM automation ke liye data process karta hai. Koi data third party ko nahi bechta."));
 
 app.get("/health", (_req, res) => res.json({ ok: true, uptime: Math.round(process.uptime()), db: storeOk ? store.kind : "connecting" }));
+
+// ---------- user management (admin, inside admin router already handles auth) ----------
+// (moved to lib/admin.js)
+
+// ---------- public user registration (before admin router) ----------
+app.post("/api/users", async (req, res) => {
+  try {
+    const { email, password, name, inviteCode } = req.body || {};
+    if (!email || !password) return res.status(400).json({ error: "Email aur password chahiye" });
+    if (password.length < 6) return res.status(400).json({ error: "Password kam se kam 6 character" });
+    const existing = await store.findUserByEmail(email);
+    if (existing) return res.status(409).json({ error: "Ye email pehle se registered hai" });
+    if (inviteCode) {
+      const admin = await store.findUserByInviteCode(inviteCode);
+      if (!admin) return res.status(400).json({ error: "Galat invite code" });
+    }
+    const user = await store.createUser({ email, password, name: name || email.split("@")[0] });
+    const token = createSession(user);
+    res.cookie(SESSION_COOKIE, token, { httpOnly: true, secure: process.env.NODE_ENV !== "development", sameSite: "lax", maxAge: 30 * 86400000 });
+    res.status(201).json({ user: { id: user.id, email: user.email, name: user.name, role: user.role } });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
 
 // ---------- admin dashboard ----------
 let tokenCache = { t: 0, v: null };
