@@ -5,6 +5,8 @@ Flow:
 2. Button dabaya -> **"Follow me first"** (View profile + I've followed)
 3. "I've followed" -> follow check (`is_user_follow_business`) -> follow kiya to content deliver | nahi kiya to retry message
 
+Automations ab **dashboard (`/admin`)** se banti hain aur Postgres (Neon) me save hoti hain. Change turant live, redeploy ki zarurat nahi.
+
 ## Run
 ```
 npm install
@@ -21,6 +23,8 @@ Startup log me dekho: `[startup] token OK -> @username` ya `TOKEN/ID CHECK FAIL`
 - `IG_USER_ID` — numeric Instagram user ID
 - `IG_USERNAME` — Instagram username
 - `VERIFY_TOKEN` — koi random string, webhook verify ke liye
+- `DATABASE_URL` — Neon Postgres connection string. Khali ho to bot memory DB pe chalta hai (restart pe dashboard wale changes chale jaate hain)
+- `ADMIN_PASSWORD` — dashboard login password. Khali ho to `/admin` band rehta hai (bot chalta rehta hai)
 - `IG_ACCESS_TOKEN` ke pehle "EAA" se start hota hai to code khud graph.facebook.com v27.0 use karta hai, "IGAA" se start hota hai to graph.instagram.com v21.0
 - EAA token kabhi expire nahi hota, refresh ki zarurat nahi. IGAA token 60 din ka hota hai, bot khud refresh karta hai.
 
@@ -35,7 +39,29 @@ Startup log me dekho: `[startup] token OK -> @username` ya `TOKEN/ID CHECK FAIL`
 8. Webhooks -> Instagram -> Callback URL: `https://YOUR-DOMAIN/webhook`, Verify token = .env wala VERIFY_TOKEN
 9. Subscribe fields: **comments**, **messages**, **messaging_postbacks** (buttons ke liye zaruri)
 
-## rules.json
+## Dashboard (/admin)
+`https://<service>.onrender.com/admin` kholo -> ADMIN_PASSWORD se login.
+
+- **Home** — stats (triggers, DMs, live automations), recent activity, getting-started checklist
+- **Automations** — ON/OFF toggle, edit, duplicate (copy OFF banti hai), delete, trigger count
+- **New Automation** — 7 step wizard + live phone preview: Post chuno -> Trigger words -> Public reply -> Pehla DM -> Follow condition -> Deliver -> Review & Publish (draft bhi save hota hai)
+- **Logs** — last 100 events, filter, errors laal me
+- **Settings** — account, token status (sirf OK/FAIL), webhook URL copy, health check
+
+Matching: comment ki post ka `media.id` dekha jata hai. Us post ke liye bani automation pehle, phir "Any post" wali. UTM toggle ON ho to link me `utm_source=ig_dm&utm_campaign=<automation-naam>` khud lagta hai.
+
+Security: login cookie httpOnly + signed hai, 15 min me 10 galat password = block. Token/secret/password kabhi UI, API ya logs me nahi aate. Webhook routes public hi rehte hain (Meta ke liye).
+
+### Neon Postgres setup
+1. [neon.tech](https://neon.tech) -> free project banao
+2. Dashboard -> **Connection string** copy karo (`postgresql://...?sslmode=require`)
+3. Render -> service -> **Environment** -> `DATABASE_URL` me paste karo
+4. Pehli baar start pe tables khud bante hain aur `rules.json` se rules seed hote hain (sirf jab table khali ho)
+
+Startup log: `[db] Postgres connected` ya `[db] DATABASE_URL nahi hai -> memory DB`.
+
+## rules.json (sirf pehli seed ke liye)
+DB khali ho tab ye rules import hote hain. Uske baad sab kuch dashboard se.
 ```json
 {
   "rules": [{
@@ -68,7 +94,8 @@ Image/PDF ke liye public URL chahiye (Supabase Storage, Cloudinary, Drive direct
 ## Deploy
 **Render (free):**
 - GitHub pe push -> Render -> New -> Blueprint (render.yaml auto-detect)
-- Env vars bharo (.env wale 5)
+- Env vars bharo (.env wale 7: upar ke 5 + `DATABASE_URL`, `ADMIN_PASSWORD`)
+- Purani Blueprint service hai to naye 2 vars Render dashboard -> **Environment** me khud add karo
 - Webhook URL: `https://<service>.onrender.com/webhook`
 - Free tier 15 min idle pe sleep hota hai. Fix: UptimeRobot se `/health` har 5 min ping karo.
 

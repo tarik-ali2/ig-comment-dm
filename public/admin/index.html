@@ -1,0 +1,1177 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>DM Studio</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%23f6e7c1'/%3E%3Cstop offset='1' stop-color='%23b08843'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='32' height='32' rx='9' fill='url(%23g)'/%3E%3Cpath d='M16 7l7 9-7 9-7-9z' fill='%231a1409'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Playfair+Display:wght@500;600;700&display=swap" rel="stylesheet">
+<script src="https://cdn.tailwindcss.com/3.4.5"></script>
+<script>
+  tailwind.config = {
+    theme: {
+      extend: {
+        colors: {
+          ink: { 950: "#05060a", 900: "#080a12", 850: "#0b0f1c", 800: "#0f1526", 700: "#18203a" },
+          gold: { 100: "#f6ecd2", 200: "#ecd9a8", 300: "#dfc184", 400: "#d2ab66", 500: "#b8914a", 600: "#8f6e35" },
+        },
+        fontFamily: { display: ['"Playfair Display"', "Georgia", "serif"], sans: ["Inter", "system-ui", "sans-serif"] },
+        boxShadow: { card: "0 24px 60px -28px rgba(0,0,0,.85)" },
+      },
+    },
+  };
+</script>
+<style>
+  [x-cloak] { display: none !important; }
+  html { background: #05060a; }
+  body {
+    min-height: 100vh; color: #e9e4d8;
+    background:
+      radial-gradient(1100px 600px at 12% -10%, rgba(210,171,102,.10), transparent 60%),
+      radial-gradient(900px 700px at 110% 5%, rgba(52,78,160,.16), transparent 60%),
+      linear-gradient(180deg, #05060a, #080b16 60%, #05060a);
+    background-attachment: fixed;
+  }
+  ::selection { background: rgba(217,187,127,.3); }
+  button { cursor: pointer; }
+  .glass { background: linear-gradient(180deg, rgba(255,255,255,.055), rgba(255,255,255,.018)); border: 1px solid rgba(255,255,255,.08);
+    backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px); box-shadow: 0 24px 60px -28px rgba(0,0,0,.85), inset 0 1px 0 rgba(255,255,255,.05); }
+  .btn-gold { background: linear-gradient(135deg, #f6e7c1 0%, #d9bb7f 45%, #b08843 100%); color: #1a1409; font-weight: 600;
+    box-shadow: 0 14px 34px -14px rgba(217,187,127,.75); transition: filter .2s, transform .15s, box-shadow .2s; }
+  .btn-gold:hover { filter: brightness(1.07); box-shadow: 0 18px 40px -14px rgba(217,187,127,.85); }
+  .btn-gold:active { transform: translateY(1px); }
+  .btn-gold:disabled { opacity: .6; cursor: wait; }
+  .btn-ghost { border: 1px solid rgba(255,255,255,.12); background: rgba(255,255,255,.03); color: #e2dccd; transition: background .2s, border-color .2s; }
+  .btn-ghost:hover { background: rgba(255,255,255,.07); border-color: rgba(217,187,127,.35); }
+  .btn-ghost:disabled { opacity: .35; pointer-events: none; }
+  .gold-text { background: linear-gradient(135deg, #f6e7c1, #d9bb7f 50%, #b08843); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  .field { width: 100%; background: rgba(0,0,0,.35); border: 1px solid rgba(255,255,255,.1); border-radius: 12px; padding: .7rem .85rem;
+    color: #ece6d8; outline: none; transition: border-color .2s, box-shadow .2s; }
+  .field:focus, .field:focus-within { border-color: rgba(217,187,127,.55); box-shadow: 0 0 0 4px rgba(217,187,127,.1); }
+  .field::placeholder, .field input::placeholder { color: #6b7186; }
+  textarea.field { resize: vertical; }
+  select.field option { background: #0b1020; color: #ece6d8; }
+  .lbl { display: flex; align-items: center; gap: 8px; font-size: 13px; color: #c9c3b5; margin-bottom: 8px; font-weight: 500; }
+  .counter { text-align: right; font-size: 11px; color: #6b7186; margin-top: 4px; }
+  .tip { position: relative; display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 999px; font-size: 11px; font-weight: 600;
+    color: #d9bb7f; border: 1px solid rgba(217,187,127,.4); cursor: help; flex-shrink: 0; outline: none; }
+  .tip:hover::after, .tip:focus::after { content: attr(data-tip); position: absolute; bottom: calc(100% + 8px); left: 50%; transform: translateX(-50%);
+    width: max-content; max-width: 240px; padding: 8px 10px; border-radius: 10px; background: #141a2e; border: 1px solid rgba(217,187,127,.25);
+    color: #e9e4d8; font-size: 12px; font-weight: 400; line-height: 1.45; white-space: normal; text-align: left; z-index: 60; box-shadow: 0 12px 30px rgba(0,0,0,.5); }
+  .tip-l:hover::after, .tip-l:focus::after { left: -8px; transform: none; }
+  .switch { position: relative; width: 44px; height: 24px; border-radius: 999px; background: rgba(255,255,255,.12); transition: background .25s; flex-shrink: 0; }
+  .switch::after { content: ""; position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 999px; background: #e9e4d8; transition: transform .25s cubic-bezier(.3,.7,.3,1), background .25s; }
+  .switch.on { background: linear-gradient(135deg, #e9cf95, #b08843); }
+  .switch.on::after { transform: translateX(20px); background: #1a1409; }
+  .fade-up { animation: fadeUp .5s cubic-bezier(.2,.8,.2,1) both; }
+  @keyframes fadeUp { from { opacity: 0; transform: translateY(10px); } }
+  .shimmer { background: linear-gradient(90deg, rgba(255,255,255,.04), rgba(255,255,255,.09), rgba(255,255,255,.04)); background-size: 200% 100%; animation: sh 1.4s infinite; }
+  @keyframes sh { to { background-position: -200% 0; } }
+  .logo-mark { width: 44px; height: 44px; border-radius: 14px; display: grid; place-items: center; background: linear-gradient(135deg, #f6e7c1, #d9bb7f 45%, #b08843);
+    color: #1a1409; font-size: 18px; box-shadow: 0 10px 28px -10px rgba(217,187,127,.6); flex-shrink: 0; }
+  .nav-item { width: 100%; display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 12px; color: #9aa1b5; font-size: 14px; transition: all .2s; text-align: left; }
+  .nav-item:hover { color: #ece6d8; background: rgba(255,255,255,.04); }
+  .nav-active { color: #f3e3bd; background: linear-gradient(90deg, rgba(217,187,127,.16), rgba(217,187,127,.02)); box-shadow: inset 2px 0 0 #d9bb7f; }
+  .chip { display: inline-flex; align-items: center; gap: 6px; padding: 5px 6px 5px 10px; border-radius: 999px; background: rgba(217,187,127,.12);
+    border: 1px solid rgba(217,187,127,.3); color: #f0dfb6; font-size: 13px; }
+  .chip-sm { padding: 3px 9px; font-size: 11px; }
+  .chip-x { width: 18px; height: 18px; border-radius: 999px; display: grid; place-items: center; color: #d9bb7f; transition: background .2s; }
+  .chip-x:hover { background: rgba(217,187,127,.2); }
+  .sugg { padding: 5px 11px; border-radius: 999px; border: 1px dashed rgba(255,255,255,.18); color: #b9b3a6; font-size: 12px; transition: all .2s; }
+  .sugg:hover { border-color: rgba(217,187,127,.5); color: #f0dfb6; }
+  .opt { text-align: left; padding: 14px 16px; border-radius: 16px; border: 1px solid rgba(255,255,255,.08); background: rgba(255,255,255,.02); transition: all .2s; }
+  .opt:hover { border-color: rgba(217,187,127,.3); }
+  .opt-on { border-color: rgba(217,187,127,.6); background: rgba(217,187,127,.07); box-shadow: 0 0 0 3px rgba(217,187,127,.08); }
+  .seg { display: inline-flex; padding: 4px; border-radius: 14px; background: rgba(0,0,0,.35); border: 1px solid rgba(255,255,255,.08); }
+  .seg button { padding: 8px 16px; border-radius: 10px; font-size: 13px; color: #9aa1b5; transition: all .2s; }
+  .seg button.seg-on { background: linear-gradient(135deg, #f6e7c1, #d9bb7f 50%, #b08843); color: #1a1409; font-weight: 600; }
+  .step-pill { display: flex; align-items: center; gap: 8px; white-space: nowrap; padding: 6px 12px 6px 6px; border-radius: 999px; font-size: 12px; color: #8a90a3;
+    border: 1px solid rgba(255,255,255,.07); background: rgba(255,255,255,.02); transition: all .2s; }
+  .step-pill:hover { color: #e2dccd; }
+  .step-num { width: 22px; height: 22px; border-radius: 999px; display: grid; place-items: center; font-size: 11px; background: rgba(255,255,255,.06); color: #b9b3a6; }
+  .step-active { color: #f3e3bd; border-color: rgba(217,187,127,.5); background: rgba(217,187,127,.08); }
+  .step-active .step-num { background: linear-gradient(135deg, #f6e7c1, #b08843); color: #1a1409; font-weight: 700; }
+  .step-done { color: #c9c3b5; }
+  .step-done .step-num { background: rgba(52,211,153,.15); color: #6ee7b7; }
+  .post-tile { position: relative; border-radius: 16px; overflow: hidden; border: 1px solid rgba(255,255,255,.08); transition: all .2s; background: #0c1120; }
+  .post-tile:hover { border-color: rgba(217,187,127,.35); transform: translateY(-2px); }
+  .tile-selected { border-color: #d9bb7f; box-shadow: 0 0 0 3px rgba(217,187,127,.25); }
+  .tile-check { position: absolute; top: 8px; right: 8px; width: 24px; height: 24px; border-radius: 999px; display: grid; place-items: center;
+    background: linear-gradient(135deg, #f6e7c1, #b08843); color: #1a1409; font-size: 12px; font-weight: 700; }
+  .any-post-bg { background: radial-gradient(circle at 30% 20%, rgba(217,187,127,.25), transparent 55%), linear-gradient(135deg, #141b33, #0a0d18); }
+  .icon-btn { width: 30px; height: 30px; border-radius: 10px; display: grid; place-items: center; color: #9aa1b5; border: 1px solid rgba(255,255,255,.08); transition: all .2s; font-size: 13px; }
+  .icon-btn:hover { color: #ece6d8; border-color: rgba(255,255,255,.2); }
+  .icon-btn:disabled { opacity: .3; pointer-events: none; }
+  .badge { display: inline-flex; align-items: center; padding: 3px 10px; border-radius: 999px; font-size: 11px; font-weight: 600; white-space: nowrap; width: max-content; }
+  .badge-ok { background: rgba(52,211,153,.1); color: #86efac; border: 1px solid rgba(52,211,153,.25); }
+  .badge-err { background: rgba(244,63,94,.12); color: #fda4af; border: 1px solid rgba(244,63,94,.35); }
+  .badge-gold { background: rgba(217,187,127,.14); color: #f0dfb6; border: 1px solid rgba(217,187,127,.35); }
+  .badge-muted { background: rgba(255,255,255,.06); color: #b9b3a6; border: 1px solid rgba(255,255,255,.12); }
+  .check { width: 26px; height: 26px; flex-shrink: 0; border-radius: 999px; display: grid; place-items: center; font-size: 12px; font-weight: 600;
+    border: 1px solid rgba(255,255,255,.15); color: #b9b3a6; }
+  .check-done { background: linear-gradient(135deg, #f6e7c1, #b08843); color: #1a1409; border-color: transparent; }
+  .step-badge { display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 8px; background: rgba(217,187,127,.15); color: #f0dfb6; font-size: 11px; margin-right: 6px; }
+  .no-scrollbar { scrollbar-width: none; } .no-scrollbar::-webkit-scrollbar { display: none; }
+  /* phone mockup */
+  .phone { width: 300px; height: 610px; border-radius: 46px; padding: 10px;
+    background: linear-gradient(160deg, #2a2f3d, #0d0f15 40%, #1b1f2a);
+    box-shadow: 0 40px 80px -30px rgba(0,0,0,.9), 0 0 0 1px rgba(255,255,255,.08), 0 0 60px -20px rgba(217,187,127,.25); }
+  .phone-screen { position: relative; height: 100%; border-radius: 37px; background: #000; overflow-y: auto; overflow-x: hidden; scroll-behavior: smooth; scrollbar-width: none; }
+  .phone-screen::-webkit-scrollbar { display: none; }
+  .notch { position: sticky; top: 0; z-index: 5; height: 28px; background: #000; display: flex; justify-content: center; }
+  .notch::before { content: ""; width: 92px; height: 22px; border-radius: 0 0 14px 14px; background: #121212; }
+  .pv-block { border-radius: 14px; transition: box-shadow .35s, background .35s; }
+  .pv-hi { box-shadow: 0 0 0 2px rgba(217,187,127,.85), 0 0 26px rgba(217,187,127,.3); background: rgba(217,187,127,.04); }
+  .bubble-in { background: #262626; color: #fff; border-radius: 18px 18px 18px 6px; }
+  .bubble-out { background: linear-gradient(135deg, #8a3ffc, #3f6df0); color: #fff; border-radius: 18px 18px 6px 18px; }
+  .pv-btn { border-top: 1px solid rgba(255,255,255,.1); text-align: center; padding: 6px 8px; font-size: 11px; font-weight: 600; color: #7ab4ff; }
+  .pv-avatar { width: 26px; height: 26px; border-radius: 999px; flex-shrink: 0; padding: 2px;
+    background: conic-gradient(from 200deg, #feda75, #fa7e1e, #d62976, #962fbf, #4f5bd5, #feda75); }
+  .pv-avatar::after { content: ""; display: block; width: 100%; height: 100%; border-radius: 999px; background: linear-gradient(135deg, #f6e7c1, #b08843); border: 2px solid #000; }
+  .pv-avatar-u { background: #333; }
+  .pv-avatar-u::after { background: linear-gradient(135deg, #6b7cff, #3a4a8f); }
+  .pv-sm { width: 20px; height: 20px; }
+</style>
+<script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.14.1/dist/cdn.min.js"></script>
+</head>
+<body data-page="dashboard" x-data="studio()" class="font-sans antialiased">
+<div class="min-h-screen lg:flex">
+
+  <!-- ============ SIDEBAR (desktop) ============ -->
+  <aside class="hidden lg:flex lg:flex-col lg:fixed lg:inset-y-0 lg:w-64 border-r border-white/[0.06] bg-ink-950/60 backdrop-blur-xl px-5 py-7 z-20">
+    <div class="flex items-center gap-3 px-2">
+      <div class="logo-mark" aria-hidden="true">◆</div>
+      <div>
+        <p class="font-display text-xl leading-none text-white">DM Studio</p>
+        <p class="text-[10px] tracking-[0.22em] uppercase text-gold-300/70 mt-1.5">Instagram automations</p>
+      </div>
+    </div>
+    <nav class="mt-10 space-y-1">
+      <template x-for="n in nav" :key="n.id">
+        <button type="button" @click="go(n.id)" class="nav-item" :class="activeNav === n.id && 'nav-active'">
+          <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" x-html="n.icon"></svg>
+          <span x-text="n.label"></span>
+        </button>
+      </template>
+    </nav>
+    <div class="mt-auto space-y-4">
+      <button type="button" class="btn-gold w-full rounded-xl py-3 text-sm" @click="newAutomation()">+ New Automation</button>
+      <div class="glass rounded-xl p-3 flex items-center gap-3">
+        <div class="pv-avatar !w-9 !h-9"></div>
+        <div class="min-w-0">
+          <p class="text-sm text-white truncate" x-text="'@' + account"></p>
+          <p class="text-xs flex items-center gap-1.5" :class="connected ? 'text-emerald-300/90' : (status ? 'text-rose-300/90' : 'text-slate-500')">
+            <span class="w-1.5 h-1.5 rounded-full" :class="connected ? 'bg-emerald-400' : (status ? 'bg-rose-400' : 'bg-slate-500')"></span>
+            <span x-text="status ? (connected ? 'Connected' : 'Token FAIL') : 'Check ho raha hai…'"></span>
+          </p>
+        </div>
+      </div>
+    </div>
+  </aside>
+
+  <!-- ============ TOP BAR (mobile) ============ -->
+  <header class="lg:hidden sticky top-0 z-30 flex items-center justify-between px-4 h-14 bg-ink-950/85 backdrop-blur-xl border-b border-white/[0.06]">
+    <div class="flex items-center gap-2.5">
+      <div class="logo-mark !w-8 !h-8 !text-sm !rounded-[10px]" aria-hidden="true">◆</div>
+      <span class="font-display text-lg text-white">DM Studio</span>
+    </div>
+    <button type="button" class="btn-gold rounded-lg px-3 py-1.5 text-xs" @click="newAutomation()">+ New</button>
+  </header>
+
+  <main class="flex-1 lg:pl-64 min-w-0">
+    <div class="max-w-6xl mx-auto px-4 sm:px-6 lg:px-10 py-6 lg:py-10 pb-28 lg:pb-12">
+
+      <!-- ============ HOME ============ -->
+      <section x-show="view === 'home'" x-cloak class="space-y-6 fade-up">
+        <div class="glass rounded-3xl p-6 sm:p-8 relative overflow-hidden">
+          <div class="absolute -top-24 -right-20 w-72 h-72 rounded-full bg-gold-400/10 blur-3xl pointer-events-none"></div>
+          <p class="text-[11px] uppercase tracking-[0.28em] text-gold-300/80">Welcome back</p>
+          <h1 class="font-display text-3xl sm:text-4xl text-white mt-2 break-words">Namaste, <span class="gold-text" x-text="'@' + account"></span></h1>
+          <p class="text-slate-400 mt-3 max-w-xl">Yahan se comment → DM automations banao. Koi aapki post pe keyword comment kare, bot turant public reply aur DM bhej deta hai.</p>
+          <div class="mt-6 flex flex-wrap items-center gap-3">
+            <button type="button" class="btn-gold rounded-2xl px-6 py-3.5 text-base" @click="newAutomation()">+ New Automation</button>
+            <button type="button" class="btn-ghost rounded-2xl px-5 py-3.5 text-sm" @click="go('automations')">Meri automations</button>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <template x-for="s in statCards" :key="s.key">
+            <div class="glass rounded-2xl p-5">
+              <div class="flex items-center gap-2 text-sm text-slate-400">
+                <span x-text="s.label"></span>
+                <span class="tip" :class="s.key === 'triggers' && 'tip-l'" tabindex="0" :data-tip="s.tip">?</span>
+              </div>
+              <p class="font-display text-4xl text-white mt-3" x-text="loading ? '—' : fmt(s.value)"></p>
+              <p class="text-xs text-slate-500 mt-1" x-text="s.sub"></p>
+            </div>
+          </template>
+        </div>
+
+        <div class="grid lg:grid-cols-5 gap-4">
+          <div class="glass rounded-2xl p-6 lg:col-span-2">
+            <h2 class="font-display text-xl text-white">Getting started</h2>
+            <p class="text-sm text-slate-400 mt-1">4 chhote steps, phir bot apne aap kaam karega.</p>
+            <ol class="mt-5 space-y-4">
+              <template x-for="(c, i) in checklist" :key="i">
+                <li class="flex items-start gap-3">
+                  <span class="check" :class="c.done && 'check-done'" x-text="c.done ? '✓' : i + 1"></span>
+                  <div class="min-w-0">
+                    <p class="text-sm" :class="c.done ? 'text-slate-400' : 'text-slate-100'" x-text="c.label"></p>
+                    <p class="text-xs text-slate-500 mt-0.5" x-text="c.hint"></p>
+                  </div>
+                </li>
+              </template>
+            </ol>
+          </div>
+          <div class="glass rounded-2xl p-6 lg:col-span-3">
+            <div class="flex items-center justify-between gap-3">
+              <h2 class="font-display text-xl text-white">Recent activity</h2>
+              <button type="button" class="text-xs text-gold-300 hover:text-gold-200" @click="go('logs')">Sab logs →</button>
+            </div>
+            <div x-show="!recent.length" class="mt-6 rounded-2xl border border-dashed border-white/10 p-6 text-center">
+              <p class="text-slate-300 text-sm">Abhi koi activity nahi hai.</p>
+              <p class="text-slate-500 text-xs mt-1">Automation banao, phir kisi dusre account se comment karke test karo.</p>
+            </div>
+            <ul class="mt-3 divide-y divide-white/[0.06]">
+              <template x-for="e in recent" :key="e.id">
+                <li class="py-3 flex items-center gap-3">
+                  <span class="w-2 h-2 rounded-full shrink-0" :class="e.ok ? 'bg-emerald-400' : 'bg-rose-400'"></span>
+                  <div class="min-w-0 flex-1">
+                    <p class="text-sm text-slate-100 truncate"><span x-text="label(e.type)"></span><span class="text-slate-500" x-show="e.username" x-text="' · @' + e.username"></span></p>
+                    <p class="text-xs text-slate-500 truncate" x-text="ruleName(e.rule_id) || e.detail || ''"></p>
+                  </div>
+                  <span class="text-xs text-slate-500 shrink-0" x-text="ago(e.created_at)"></span>
+                </li>
+              </template>
+            </ul>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============ AUTOMATIONS ============ -->
+      <section x-show="view === 'automations'" x-cloak class="fade-up">
+        <div class="flex flex-wrap items-end justify-between gap-4">
+          <div>
+            <h1 class="font-display text-3xl text-white">Automations</h1>
+            <p class="text-slate-400 text-sm mt-1">Har automation = post + trigger words + DM flow. ON/OFF turant lagta hai, redeploy nahi chahiye.</p>
+          </div>
+          <button type="button" class="btn-gold rounded-xl px-5 py-3 text-sm" @click="newAutomation()">+ New Automation</button>
+        </div>
+
+        <div x-show="!rules.length && !loading" class="glass rounded-3xl p-10 mt-8 text-center">
+          <div class="logo-mark mx-auto !w-14 !h-14 !text-2xl">✦</div>
+          <p class="font-display text-2xl text-white mt-5">Abhi koi automation nahi hai</p>
+          <p class="text-slate-400 text-sm mt-2 max-w-md mx-auto">Pehli automation 2 minute me ban jayegi. Wizard har step samjhayega aur side me live preview dikhayega.</p>
+          <button type="button" class="btn-gold rounded-xl px-6 py-3 text-sm mt-6" @click="newAutomation()">+ Pehli automation banao</button>
+        </div>
+
+        <div class="grid sm:grid-cols-2 xl:grid-cols-3 gap-5 mt-8">
+          <template x-for="r in rules" :key="r.id">
+            <article class="glass rounded-2xl overflow-hidden flex flex-col transition hover:border-gold-400/30">
+              <div class="relative h-40 overflow-hidden">
+                <div class="absolute inset-0 any-post-bg grid place-items-center">
+                  <span class="text-gold-200/70 text-sm" x-text="r.post_id === 'any' ? '✦ Koi bhi post' : '▣ Selected post'"></span>
+                </div>
+                <template x-if="r.post_meta && r.post_meta.thumbnail_url">
+                  <img :src="r.post_meta.thumbnail_url" class="absolute inset-0 w-full h-full object-cover" loading="lazy" referrerpolicy="no-referrer" alt="" @error="$el.remove()">
+                </template>
+                <div class="absolute inset-0 bg-gradient-to-t from-ink-950 via-ink-950/20 to-transparent"></div>
+                <div class="absolute top-3 left-3">
+                  <span class="badge" :class="r.draft ? 'badge-gold' : (r.enabled ? 'badge-ok' : 'badge-muted')" x-text="r.draft ? 'Draft' : (r.enabled ? '● Live' : 'Off')"></span>
+                </div>
+                <div class="absolute bottom-3 left-4 right-4">
+                  <h3 class="font-display text-lg text-white truncate" x-text="r.name"></h3>
+                  <p class="text-xs text-slate-300/80 truncate" x-text="r.post_id === 'any' ? 'Har post / reel' : ((r.post_meta && r.post_meta.caption) || 'Specific post')"></p>
+                </div>
+              </div>
+              <div class="p-4 flex-1 flex flex-col gap-4">
+                <div class="flex flex-wrap gap-1.5 min-h-[24px]">
+                  <span x-show="r.keyword_mode === 'any_word'" class="chip chip-sm">⚡ Any word</span>
+                  <template x-for="k in (r.keyword_mode === 'any_word' ? [] : r.keywords.slice(0, 4))" :key="k">
+                    <span class="chip chip-sm" x-text="'#' + k"></span>
+                  </template>
+                  <span x-show="r.keyword_mode !== 'any_word' && r.keywords.length > 4" class="text-xs text-slate-500 self-center" x-text="'+' + (r.keywords.length - 4)"></span>
+                </div>
+                <div class="flex items-center justify-between">
+                  <p class="text-sm text-slate-400"><span class="text-white font-semibold" x-text="fmt(r.trigger_count)"></span> triggers</p>
+                  <button type="button" role="switch" class="switch" :class="isLive(r) && 'on'" :aria-checked="isLive(r).toString()" :aria-label="isLive(r) ? 'Automation OFF karo' : 'Automation ON karo'" @click="toggle(r)"></button>
+                </div>
+                <div class="flex gap-2 pt-3 border-t border-white/[0.06] mt-auto">
+                  <button type="button" class="btn-ghost rounded-lg px-3 py-1.5 text-xs flex-1" @click="editRule(r)">Edit</button>
+                  <button type="button" class="btn-ghost rounded-lg px-3 py-1.5 text-xs flex-1" @click="duplicate(r)">Duplicate</button>
+                  <button type="button" class="btn-ghost rounded-lg px-3 py-1.5 text-xs text-rose-300 hover:!border-rose-400/40" @click="remove(r)">Delete</button>
+                </div>
+              </div>
+            </article>
+          </template>
+        </div>
+      </section>
+
+      <!-- ============ WIZARD ============ -->
+      <section x-show="view === 'wizard'" x-cloak class="fade-up" x-ref="wizTop">
+        <button type="button" class="text-sm text-slate-400 hover:text-gold-200" @click="go('automations')">← Automations</button>
+        <p class="text-[11px] uppercase tracking-[0.28em] text-gold-300/80 mt-4" x-text="editingId ? 'Automation edit karo' : 'Nayi automation'"></p>
+        <label class="sr-only" for="rule-name">Automation ka naam</label>
+        <input id="rule-name" class="bg-transparent font-display text-2xl sm:text-3xl text-white w-full outline-none border-b border-white/[0.06] focus:border-gold-400/50 placeholder:text-slate-600 pb-2 mt-1 transition-colors"
+               x-model="form.name" maxlength="80" placeholder="Naam do (jaise: Prompt giveaway)">
+
+        <div class="mt-6">
+          <div class="h-1.5 rounded-full bg-white/[0.06] overflow-hidden">
+            <div class="h-full rounded-full bg-gradient-to-r from-gold-200 via-gold-400 to-gold-500 transition-all duration-500" :style="'width:' + Math.round((step - 1) / 6 * 100) + '%'"></div>
+          </div>
+          <ol class="mt-3 flex gap-2 overflow-x-auto pb-1 no-scrollbar">
+            <template x-for="(s, i) in steps" :key="i">
+              <li><button type="button" @click="goStep(i + 1)" class="step-pill" :class="{ 'step-active': step === i + 1, 'step-done': step > i + 1 }">
+                <span class="step-num" x-text="step > i + 1 ? '✓' : i + 1"></span><span x-text="s.title"></span>
+              </button></li>
+            </template>
+          </ol>
+        </div>
+
+        <div class="mt-6 grid lg:grid-cols-[minmax(0,1fr)_320px] gap-6 items-start">
+          <!-- form -->
+          <div class="glass rounded-3xl p-5 sm:p-7 min-w-0" x-ref="formCard">
+            <div class="flex items-start justify-between gap-3">
+              <div>
+                <p class="text-xs text-gold-300/80" x-text="'Step ' + step + ' / 7'"></p>
+                <h2 class="font-display text-2xl text-white mt-1" x-text="steps[step - 1].title"></h2>
+                <p class="text-sm text-slate-400 mt-1" x-text="steps[step - 1].hint"></p>
+              </div>
+              <button type="button" class="lg:hidden btn-ghost rounded-xl px-3 py-2 text-xs shrink-0" @click="showPreview = !showPreview" x-text="showPreview ? 'Preview band' : '📱 Preview'"></button>
+            </div>
+
+            <div class="mt-6">
+              <!-- STEP 1: post -->
+              <div x-show="step === 1">
+                <div class="flex items-center justify-between mb-3">
+                  <p class="text-sm text-slate-300">Apni posts / reels</p>
+                  <button type="button" class="text-xs text-gold-300 hover:text-gold-200" @click="loadPosts(true)">↻ Refresh</button>
+                </div>
+                <div class="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                  <button type="button" class="post-tile" :class="form.post_id === 'any' && 'tile-selected'" @click="selectPost(null)">
+                    <div class="aspect-square any-post-bg grid place-items-center text-center p-3">
+                      <div>
+                        <p class="text-3xl text-gold-200">✦</p>
+                        <p class="font-medium text-white mt-2 text-sm">Any post</p>
+                        <p class="text-[11px] text-slate-400 mt-1">Har post / reel pe chalega</p>
+                      </div>
+                    </div>
+                    <span class="tile-check" x-show="form.post_id === 'any'">✓</span>
+                  </button>
+                  <template x-for="i in (postsLoading ? 5 : 0)" :key="'sk' + i">
+                    <div class="aspect-square rounded-2xl shimmer"></div>
+                  </template>
+                  <template x-for="p in (postsLoading ? [] : posts)" :key="p.id">
+                    <button type="button" class="post-tile" :class="form.post_id === p.id && 'tile-selected'" @click="selectPost(p)">
+                      <div class="aspect-square relative bg-ink-800">
+                        <img :src="postThumb(p)" class="absolute inset-0 w-full h-full object-cover" loading="lazy" referrerpolicy="no-referrer" alt="">
+                        <span class="absolute top-2 left-2 text-[10px] px-2 py-0.5 rounded-full bg-black/60 text-white" x-text="mediaLabel(p.media_type)"></span>
+                        <div class="absolute inset-x-0 bottom-0 p-2 pt-6 bg-gradient-to-t from-black/85 to-transparent">
+                          <p class="text-[11px] text-white/90 line-clamp-2 text-left" x-text="p.caption || 'No caption'"></p>
+                        </div>
+                      </div>
+                      <span class="tile-check" x-show="form.post_id === p.id">✓</span>
+                    </button>
+                  </template>
+                </div>
+                <p x-show="postsError" class="mt-4 text-sm text-rose-300"><span x-text="postsError"></span> <button type="button" class="underline ml-1" @click="loadPosts(true)">Dobara try karo</button></p>
+                <p x-show="!postsLoading && postsLoaded && !posts.length && !postsError" class="mt-4 text-sm text-slate-400">Koi post nahi mili. "Any post" chuno, ya pehle Instagram pe post daalo.</p>
+                <p x-show="form.post_id !== 'any' && postsLoaded && !posts.some(p => p.id === form.post_id)" class="mt-4 text-xs text-slate-400">Chuni hui post latest 50 me nahi hai, lekin automation usi post pe chalegi.</p>
+              </div>
+
+              <!-- STEP 2: trigger -->
+              <div x-show="step === 2" class="space-y-6">
+                <div class="seg">
+                  <button type="button" :class="form.keyword_mode !== 'any_word' && 'seg-on'" @click="setAnyWord(false)">Specific words</button>
+                  <button type="button" :class="form.keyword_mode === 'any_word' && 'seg-on'" @click="setAnyWord(true)">Any word</button>
+                </div>
+                <div x-show="form.keyword_mode !== 'any_word'" class="space-y-6">
+                  <div>
+                    <p class="lbl">Trigger words <span class="tip tip-l" tabindex="0" data-tip="Comment me inme se koi word ho to automation chalegi. Capital/small letters se farak nahi padta.">?</span></p>
+                    <div class="field flex flex-wrap items-center gap-2 min-h-[52px] cursor-text" @click="$refs.kw.focus()">
+                      <template x-for="(k, i) in form.keywords" :key="k">
+                        <span class="chip"><span x-text="'#' + k"></span><button type="button" class="chip-x" @click.stop="form.keywords.splice(i, 1)" :aria-label="'Hatao ' + k">×</button></span>
+                      </template>
+                      <input x-ref="kw" x-model="kwInput" @keydown="kwKey($event)" @blur="kwInput.trim() && addKeyword(kwInput)" class="flex-1 min-w-[150px] bg-transparent outline-none text-sm py-1 placeholder:text-slate-500" placeholder="word likho, Enter dabao" aria-label="Trigger word">
+                    </div>
+                    <div class="mt-3 flex flex-wrap items-center gap-2">
+                      <span class="text-xs text-slate-500">Suggestions:</span>
+                      <template x-for="s in suggested" :key="s">
+                        <button type="button" class="sugg" :class="hasKw(s) && 'opacity-30 pointer-events-none'" @click="addKeyword(s)" x-text="'+ ' + s"></button>
+                      </template>
+                    </div>
+                  </div>
+                  <div>
+                    <p class="lbl">Match kaise ho? <span class="tip tip-l" tabindex="0" data-tip="Contains me word comment ke andar kahin bhi ho sakta hai. Exact me poora comment sirf wahi word hona chahiye.">?</span></p>
+                    <div class="grid sm:grid-cols-2 gap-3">
+                      <button type="button" class="opt" :class="form.keyword_mode === 'contains' && 'opt-on'" @click="form.keyword_mode = 'contains'">
+                        <p class="font-medium text-white text-sm">Contains <span class="text-gold-300 text-xs">· recommended</span></p>
+                        <p class="text-xs text-slate-400 mt-1">Word comment me kahin bhi ho. "send prompt pls" bhi chalega.</p>
+                      </button>
+                      <button type="button" class="opt" :class="form.keyword_mode === 'exact' && 'opt-on'" @click="form.keyword_mode = 'exact'">
+                        <p class="font-medium text-white text-sm">Exact</p>
+                        <p class="text-xs text-slate-400 mt-1">Poora comment sirf wahi word ho. Sirf "prompt".</p>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+                <div x-show="form.keyword_mode === 'any_word'" class="rounded-2xl border border-gold-400/25 bg-gold-400/[0.06] p-4 text-sm text-gold-100">
+                  ⚡ Is automation ki post pe aane wala <b>har comment</b> trigger karega. Isko kisi specific post ke saath use karo. "Any post" ke saath lagaya to har post ke har comment pe DM jayega.
+                </div>
+              </div>
+
+              <!-- STEP 3: public replies -->
+              <div x-show="step === 3" class="space-y-4">
+                <p class="text-sm text-slate-400">3-5 alag replies rakho. Bot har baar random ek chunega, taaki Instagram ko spam na lage. <code class="text-gold-200">{{username}}</code> = commenter ka naam.</p>
+                <template x-for="(r, i) in form.public_replies" :key="i">
+                  <div class="flex gap-3 items-start">
+                    <span class="step-badge mt-2.5" x-text="i + 1"></span>
+                    <div class="flex-1 min-w-0">
+                      <textarea :id="'reply-' + i" rows="2" class="field text-sm" x-model="form.public_replies[i]" maxlength="300" placeholder="@{{username}} DM check karo 📩" :aria-label="'Reply ' + (i + 1)"></textarea>
+                      <button type="button" class="mt-1 text-xs text-gold-300 hover:text-gold-200" @click="insertVar(i)">+ {{username}} daalo</button>
+                    </div>
+                    <button type="button" class="icon-btn mt-1.5" @click="form.public_replies.splice(i, 1)" aria-label="Reply hatao">✕</button>
+                  </div>
+                </template>
+                <button type="button" class="btn-ghost rounded-xl px-4 py-2 text-sm" x-show="form.public_replies.length < 10" @click="addReply()">+ Reply add karo</button>
+                <p x-show="!form.public_replies.length" class="text-sm text-slate-400">Public reply band hai, sirf DM jayega.</p>
+              </div>
+
+              <!-- STEP 4: first DM -->
+              <div x-show="step === 4" class="space-y-5">
+                <div>
+                  <label class="lbl" for="opening-msg">DM message <span class="tip tip-l" tabindex="0" data-tip="Instagram ek comment pe sirf 1 DM allow karta hai, isliye pehla message chhota rakho aur button do. Button dabane ke baad 24 ghante tak aur messages ja sakte hain.">?</span></label>
+                  <textarea id="opening-msg" rows="4" class="field text-sm" x-model="form.opening_message" maxlength="640" placeholder="Hey! 👋 Jo maanga tha wo ready hai…"></textarea>
+                  <p class="counter" x-text="form.opening_message.length + '/640'"></p>
+                </div>
+                <div>
+                  <label class="lbl" for="opening-btn">Button ka naam <span class="tip tip-l" tabindex="0" data-tip="Max 20 characters. Ye button dabate hi agla step (follow check ya content) shuru hota hai.">?</span></label>
+                  <input id="opening-btn" class="field text-sm" x-model="form.opening_button_label" maxlength="20" placeholder="Yes, send it">
+                  <p class="counter" x-text="form.opening_button_label.length + '/20'"></p>
+                </div>
+              </div>
+
+              <!-- STEP 5: follow -->
+              <div x-show="step === 5" class="space-y-5">
+                <div class="flex items-center justify-between gap-4 rounded-2xl border border-white/[0.08] bg-white/[0.02] p-4">
+                  <div>
+                    <p class="text-white text-sm font-medium">Pehle follow karwao</p>
+                    <p class="text-xs text-slate-400 mt-1">On: content sirf followers ko milega. Off: button dabate hi content.</p>
+                  </div>
+                  <button type="button" role="switch" class="switch" :class="form.require_follow && 'on'" :aria-checked="form.require_follow.toString()" aria-label="Pehle follow karwao" @click="form.require_follow = !form.require_follow"></button>
+                </div>
+                <div x-show="form.require_follow" class="space-y-5">
+                  <div>
+                    <label class="lbl" for="follow-msg">Follow message <span class="tip tip-l" tabindex="0" data-tip="Ye tab jata hai jab banda abhi follow nahi karta. Saath me 'View profile' aur 'I've followed' buttons hote hain.">?</span></label>
+                    <textarea id="follow-msg" rows="3" class="field text-sm" x-model="form.follow_message" maxlength="640"></textarea>
+                  </div>
+                  <div class="grid sm:grid-cols-2 gap-4">
+                    <div>
+                      <label class="lbl" for="profile-lbl">Profile button</label>
+                      <input id="profile-lbl" class="field text-sm" x-model="form.follow_profile_label" maxlength="20">
+                    </div>
+                    <div>
+                      <label class="lbl" for="confirm-lbl">Confirm button</label>
+                      <input id="confirm-lbl" class="field text-sm" x-model="form.follow_confirm_label" maxlength="20">
+                    </div>
+                  </div>
+                  <div>
+                    <label class="lbl" for="retry-msg">Retry message <span class="tip tip-l" tabindex="0" data-tip="Agar 'I've followed' dabaya lekin follow nahi mila, to ye message dobara buttons ke saath jata hai.">?</span></label>
+                    <textarea id="retry-msg" rows="3" class="field text-sm" x-model="form.not_followed_message" maxlength="640"></textarea>
+                  </div>
+                </div>
+                <div x-show="!form.require_follow" class="rounded-2xl border border-white/[0.08] bg-white/[0.02] p-4 text-sm text-slate-300">Follow check band hai. Button dabate hi content chala jayega.</div>
+              </div>
+
+              <!-- STEP 6: deliver -->
+              <div x-show="step === 6" class="space-y-4">
+                <template x-for="(s, i) in form.delivery_steps" :key="i">
+                  <div class="rounded-2xl border border-white/[0.08] bg-white/[0.02] p-4">
+                    <div class="flex items-center justify-between mb-3 gap-2">
+                      <p class="text-sm text-white font-medium flex items-center"><span class="step-badge" x-text="i + 1"></span><span x-text="stepTypeLabel(s.type)"></span></p>
+                      <div class="flex gap-1.5">
+                        <button type="button" class="icon-btn" @click="moveStep(i, -1)" :disabled="i === 0" aria-label="Upar le jao">↑</button>
+                        <button type="button" class="icon-btn" @click="moveStep(i, 1)" :disabled="i === form.delivery_steps.length - 1" aria-label="Neeche le jao">↓</button>
+                        <button type="button" class="icon-btn hover:!text-rose-300" @click="form.delivery_steps.splice(i, 1)" aria-label="Step hatao">✕</button>
+                      </div>
+                    </div>
+                    <div x-show="s.type === 'text'">
+                      <textarea rows="3" class="field text-sm" x-model="s.text" maxlength="1000" placeholder="Yeh raha tumhara prompt 🔥" aria-label="Text message"></textarea>
+                    </div>
+                    <div x-show="s.type === 'link_button'" class="space-y-3">
+                      <input class="field text-sm" x-model="s.text" maxlength="640" placeholder="Button ke upar ka message (jaise: Yahan dekho 👇)" aria-label="Button ke upar ka message">
+                      <div class="grid sm:grid-cols-[170px_minmax(0,1fr)] gap-3">
+                        <input class="field text-sm" x-model="s.title" maxlength="20" placeholder="Button ka naam" aria-label="Button ka naam">
+                        <input class="field text-sm" x-model="s.url" placeholder="https://…" inputmode="url" aria-label="Link">
+                      </div>
+                      <p x-show="s.url && s.url !== 'https://' && !validUrl(s.url)" class="text-xs text-rose-300">Link https:// se shuru hona chahiye aur poora hona chahiye.</p>
+                      <p x-show="form.utm && validUrl(s.url)" class="text-[11px] text-slate-500 break-all" x-text="'Final link: ' + utmUrl(s.url)"></p>
+                    </div>
+                    <div x-show="s.type === 'image'">
+                      <div class="flex gap-3 items-start">
+                        <input class="field text-sm flex-1 min-w-0" x-model="s.url" placeholder="https://…/photo.jpg" inputmode="url" aria-label="Image link">
+                        <img x-show="isImage(s)" :src="isImage(s) ? s.url : ''" class="w-12 h-12 rounded-lg object-cover border border-white/10 shrink-0" alt="">
+                      </div>
+                      <p class="text-[11px] text-slate-500 mt-2">Seedha image link chahiye (.jpg / .png). Google Drive ka share page nahi chalega.</p>
+                    </div>
+                  </div>
+                </template>
+                <div x-show="!form.delivery_steps.length" class="rounded-2xl border border-dashed border-white/10 p-6 text-center text-sm text-slate-400">Koi step nahi hai. Neeche se Text, Link button ya Image add karo.</div>
+                <div class="flex flex-wrap gap-2" x-show="form.delivery_steps.length < 10">
+                  <button type="button" class="btn-ghost rounded-xl px-4 py-2 text-sm" @click="addStep('text')">+ Text</button>
+                  <button type="button" class="btn-ghost rounded-xl px-4 py-2 text-sm" @click="addStep('link_button')">+ Link button</button>
+                  <button type="button" class="btn-ghost rounded-xl px-4 py-2 text-sm" @click="addStep('image')">+ Image</button>
+                </div>
+                <div class="flex items-center justify-between gap-4 rounded-2xl border border-white/[0.08] bg-white/[0.02] p-4">
+                  <div>
+                    <p class="text-white text-sm font-medium flex items-center gap-2">UTM auto-add <span class="tip" tabindex="0" data-tip="Link me utm_source=ig_dm aur utm_campaign=automation-ka-naam apne aap judega. Google Analytics me dikhega ki visitor DM se aaya.">?</span></p>
+                    <p class="text-xs text-slate-400 mt-1">Links me tracking jodo, pata chale kitne log DM se aaye.</p>
+                  </div>
+                  <button type="button" role="switch" class="switch" :class="form.utm && 'on'" :aria-checked="form.utm.toString()" aria-label="UTM auto-add" @click="form.utm = !form.utm"></button>
+                </div>
+              </div>
+
+              <!-- STEP 7: review -->
+              <div x-show="step === 7" class="space-y-6">
+                <div class="rounded-2xl border border-white/[0.08] divide-y divide-white/[0.06]">
+                  <template x-for="row in summary" :key="row.k">
+                    <div class="flex items-start gap-3 sm:gap-4 p-4">
+                      <p class="w-24 sm:w-28 shrink-0 text-[11px] uppercase tracking-wider text-slate-500 pt-0.5" x-text="row.k"></p>
+                      <p class="flex-1 min-w-0 text-sm text-slate-100 break-words" x-text="row.v"></p>
+                      <button type="button" class="text-xs text-gold-300 hover:text-gold-200 shrink-0" @click="goStep(row.step)">Edit</button>
+                    </div>
+                  </template>
+                </div>
+                <div class="rounded-2xl border border-gold-400/20 bg-gold-400/[0.05] p-5">
+                  <p class="font-display text-lg text-white">Test checklist</p>
+                  <ol class="mt-3 space-y-2 text-sm text-slate-300">
+                    <template x-for="(t, i) in testChecklist" :key="i">
+                      <li class="flex gap-2.5"><span class="text-gold-300 shrink-0" x-text="(i + 1) + '.'"></span><span x-text="t"></span></li>
+                    </template>
+                  </ol>
+                  <p class="text-xs text-slate-400 mt-4">Note: Meta app Development mode me ho to sirf app ke testers ke comments pe webhook aata hai. Apne hi account ke comments ko bot ignore karta hai.</p>
+                </div>
+              </div>
+            </div>
+
+            <div x-show="stepErr.length || errors.length" class="mt-5 rounded-xl border border-rose-400/30 bg-rose-500/10 p-3 text-sm text-rose-200 space-y-1" role="alert">
+              <template x-for="(e, i) in stepErr.concat(errors)" :key="i"><p x-text="'• ' + e"></p></template>
+            </div>
+
+            <div class="mt-7 pt-5 border-t border-white/[0.06] flex items-center justify-between gap-2">
+              <button type="button" class="btn-ghost rounded-xl px-4 py-2.5 text-sm" :disabled="step === 1" @click="back()">← Back</button>
+              <div class="flex gap-2">
+                <button type="button" class="btn-ghost rounded-xl px-3 sm:px-4 py-2.5 text-sm" @click="save(true)" :disabled="saving">Draft save</button>
+                <button type="button" x-show="step < 7" class="btn-gold rounded-xl px-5 py-2.5 text-sm" @click="next()">Next →</button>
+                <button type="button" x-show="step === 7" class="btn-gold rounded-xl px-6 py-2.5 text-sm" @click="save(false)" :disabled="saving" x-text="saving ? 'Saving…' : 'Publish ✨'"></button>
+              </div>
+            </div>
+          </div>
+
+          <!-- live phone preview -->
+          <div class="order-first lg:order-none lg:sticky lg:top-8" :class="showPreview ? 'block' : 'hidden lg:block'">
+            <div class="flex flex-col items-center">
+              <p class="text-[11px] uppercase tracking-[0.25em] text-slate-500 mb-3">Live preview</p>
+              <div class="phone">
+                <div class="phone-screen" x-ref="screen">
+                  <div class="notch"></div>
+                  <!-- post -->
+                  <div data-pv="post" class="pv-block mx-2 p-1" :class="pvHi('post')">
+                    <div class="flex items-center gap-2 px-1 py-2"><div class="pv-avatar pv-sm"></div><p class="text-[12px] font-semibold text-white truncate" x-text="account"></p></div>
+                    <div class="aspect-square rounded-md overflow-hidden bg-[#111] relative">
+                      <div class="absolute inset-0 any-post-bg grid place-items-center text-center">
+                        <div><p class="text-2xl text-gold-200">✦</p><p class="text-[11px] text-white/70 mt-1" x-text="form.post_id === 'any' ? 'Aapki koi bhi post' : 'Chuni hui post'"></p></div>
+                      </div>
+                      <img x-show="pvThumb" :src="pvThumb" class="absolute inset-0 w-full h-full object-cover" referrerpolicy="no-referrer" alt="">
+                    </div>
+                    <div class="px-1 pt-2 flex gap-3 text-white/90 text-[15px]"><span>♡</span><span>◯</span><span>➤</span></div>
+                    <p class="px-1 pt-1 text-[11px] text-white/80 line-clamp-2"><b x-text="account"></b> <span x-text="(form.post_meta && form.post_meta.caption) || 'Comment karo aur DM me paao ✨'"></span></p>
+                  </div>
+                  <!-- comment + public reply -->
+                  <div data-pv="comment" class="pv-block mx-2 mt-2 p-1 space-y-2" :class="pvHi('comment')">
+                    <p class="px-1 text-[10px] text-white/40">Comments</p>
+                    <div class="flex gap-2 px-1"><div class="pv-avatar pv-avatar-u pv-sm"></div><p class="text-[11px] text-white/90 min-w-0 break-words"><b>aapka_follower</b> <span x-text="pvComment"></span></p></div>
+                    <div data-pv="reply" class="pv-block ml-6 flex gap-2 px-1 py-1" :class="pvHi('reply')" x-show="pvReply">
+                      <div class="pv-avatar pv-sm"></div><p class="text-[11px] text-white/90 min-w-0 break-words"><b x-text="account"></b> <span x-text="pvReply"></span></p>
+                    </div>
+                  </div>
+                  <!-- DM header -->
+                  <div class="mx-2 mt-4 border-t border-white/10 pt-3 px-1 flex items-center gap-2">
+                    <div class="pv-avatar pv-sm"></div>
+                    <div class="min-w-0"><p class="text-[11px] font-semibold text-white truncate" x-text="account"></p><p class="text-[9px] text-white/40">Instagram DM</p></div>
+                  </div>
+                  <!-- first DM -->
+                  <div data-pv="dm" class="pv-block mx-2 mt-2 p-1 space-y-2" :class="pvHi('dm')">
+                    <div class="bubble-in max-w-[85%] text-[11px] overflow-hidden">
+                      <p class="px-3 py-2 whitespace-pre-line break-words" x-text="form.opening_message || 'Aapka pehla DM yahan dikhega'"></p>
+                      <div class="pv-btn" x-text="form.opening_button_label || 'Yes, send it'"></div>
+                    </div>
+                    <div class="flex justify-end"><span class="bubble-out text-[10px] px-3 py-1.5" x-text="form.opening_button_label || 'Yes, send it'"></span></div>
+                  </div>
+                  <!-- follow gate -->
+                  <div data-pv="follow" x-show="form.require_follow" class="pv-block mx-2 mt-2 p-1 space-y-2" :class="pvHi('follow')">
+                    <div class="bubble-in max-w-[85%] text-[11px] overflow-hidden">
+                      <p class="px-3 py-2 whitespace-pre-line break-words" x-text="form.follow_message || 'Follow message'"></p>
+                      <div class="pv-btn" x-text="form.follow_profile_label || 'View profile'"></div>
+                      <div class="pv-btn" x-text="form.follow_confirm_label || 'I\'ve followed'"></div>
+                    </div>
+                    <div class="flex justify-end"><span class="bubble-out text-[10px] px-3 py-1.5" x-text="form.follow_confirm_label || 'I\'ve followed'"></span></div>
+                    <p class="text-[9px] text-white/35 px-1">Agar follow nahi kiya:</p>
+                    <div class="bubble-in max-w-[85%] text-[10px] px-3 py-2 opacity-60 whitespace-pre-line break-words" x-text="form.not_followed_message || 'Retry message'"></div>
+                  </div>
+                  <!-- delivery -->
+                  <div data-pv="deliver" class="pv-block mx-2 mt-2 p-1 pb-8 space-y-2" :class="pvHi('deliver')">
+                    <template x-for="(s, i) in form.delivery_steps" :key="i">
+                      <div>
+                        <div x-show="s.type === 'text'" class="bubble-in max-w-[85%] px-3 py-2 text-[11px] whitespace-pre-line break-words" x-text="s.text || 'Text message…'"></div>
+                        <div x-show="s.type === 'link_button'" class="bubble-in max-w-[85%] text-[11px] overflow-hidden">
+                          <p class="px-3 py-2 break-words" x-text="s.text || '👇'"></p>
+                          <div class="pv-btn" x-text="s.title || 'Open'"></div>
+                        </div>
+                        <div x-show="s.type === 'image'" class="max-w-[65%] rounded-2xl overflow-hidden bg-[#1c1c1c] aspect-[4/5] relative">
+                          <span class="absolute inset-0 grid place-items-center text-[10px] text-white/40">Image</span>
+                          <img x-show="isImage(s)" :src="isImage(s) ? s.url : ''" class="absolute inset-0 w-full h-full object-cover" alt="">
+                        </div>
+                      </div>
+                    </template>
+                    <p x-show="!form.delivery_steps.length" class="text-[10px] text-white/40 text-center py-4">Delivery steps yahan dikhenge</p>
+                  </div>
+                </div>
+              </div>
+              <p class="text-[11px] text-slate-500 mt-3 text-center max-w-[280px]">Aapke follower ko lagbhag aisa dikhega. Form badlo, preview turant badlega.</p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============ LOGS ============ -->
+      <section x-show="view === 'logs'" x-cloak class="fade-up">
+        <div class="flex flex-wrap items-end justify-between gap-4">
+          <div>
+            <h1 class="font-display text-3xl text-white">Logs</h1>
+            <p class="text-slate-400 text-sm mt-1">Bot ne kya kiya, last 100 events. Laal line = kuch fail hua.</p>
+          </div>
+          <div class="flex gap-2 w-full sm:w-auto">
+            <label class="sr-only" for="log-filter">Event type</label>
+            <select id="log-filter" class="field text-sm !py-2.5 sm:w-52" x-model="logType" @change="loadLogs()">
+              <template x-for="f in logFilters" :key="f[0]"><option :value="f[0]" x-text="f[1]"></option></template>
+            </select>
+            <button type="button" class="btn-ghost rounded-xl px-4 text-sm shrink-0" @click="loadLogs()">↻</button>
+          </div>
+        </div>
+        <div class="glass rounded-2xl mt-6 overflow-hidden">
+          <div x-show="logsLoading && !logs.length" class="p-4 space-y-3">
+            <div class="h-10 rounded-lg shimmer"></div><div class="h-10 rounded-lg shimmer"></div><div class="h-10 rounded-lg shimmer"></div>
+          </div>
+          <div x-show="!logsLoading && !logs.length" class="p-10 text-center">
+            <p class="text-slate-300">Koi event nahi mila.</p>
+            <p class="text-slate-500 text-sm mt-1">Kisi automation pe test comment karo, yahan har step dikhega.</p>
+          </div>
+          <ul class="divide-y divide-white/[0.06]">
+            <template x-for="e in logs" :key="e.id">
+              <li class="px-4 sm:px-5 py-3.5 flex flex-col sm:flex-row sm:items-center gap-1.5 sm:gap-4" :class="!e.ok && 'bg-rose-500/[0.07]'">
+                <span class="text-xs text-slate-500 sm:w-28 shrink-0" x-text="fmtTime(e.created_at)"></span>
+                <span class="badge" :class="e.ok ? 'badge-ok' : 'badge-err'" x-text="label(e.type)"></span>
+                <span class="text-sm text-slate-300 shrink-0" x-show="e.username" x-text="'@' + e.username"></span>
+                <span class="text-sm min-w-0 flex-1 break-words" :class="e.ok ? 'text-slate-500' : 'text-rose-200/90'" x-text="[ruleName(e.rule_id), e.detail].filter(Boolean).join(' · ')"></span>
+              </li>
+            </template>
+          </ul>
+        </div>
+      </section>
+
+      <!-- ============ SETTINGS ============ -->
+      <section x-show="view === 'settings'" x-cloak class="fade-up space-y-6">
+        <div>
+          <h1 class="font-display text-3xl text-white">Settings</h1>
+          <p class="text-slate-400 text-sm mt-1">Connection aur bot ki health. Token yahan kabhi nahi dikhaya jata.</p>
+        </div>
+        <div class="grid md:grid-cols-2 gap-5">
+          <div class="glass rounded-2xl p-6">
+            <p class="text-xs uppercase tracking-[0.2em] text-slate-500">Connected account</p>
+            <div class="flex items-center gap-3 mt-4">
+              <div class="pv-avatar !w-11 !h-11"></div>
+              <div class="min-w-0"><p class="text-white font-medium truncate" x-text="'@' + account"></p><p class="text-xs text-slate-500" x-text="status ? status.token_mode : '…'"></p></div>
+            </div>
+            <div class="mt-5 flex items-center justify-between">
+              <p class="text-sm text-slate-300 flex items-center gap-2">Token status <span class="tip tip-l" tabindex="0" data-tip="Instagram API se account check karta hai. FAIL ho to token expire ho gaya ya IG_USER_ID galat hai.">?</span></p>
+              <span class="badge" :class="connected ? 'badge-ok' : (status ? 'badge-err' : 'badge-muted')" x-text="status ? status.token : '…'"></span>
+            </div>
+            <p x-show="status && status.token_error" class="mt-3 text-xs text-rose-300 break-words" x-text="status && status.token_error"></p>
+          </div>
+          <div class="glass rounded-2xl p-6">
+            <p class="text-xs uppercase tracking-[0.2em] text-slate-500">Database</p>
+            <div class="mt-4 flex items-center justify-between gap-3">
+              <p class="text-white font-medium" x-text="status ? (status.db.kind === 'postgres' ? 'Postgres (Neon)' : 'Memory mode') : '…'"></p>
+              <span class="badge" :class="status && status.db.ok ? (status.db.kind === 'postgres' ? 'badge-ok' : 'badge-gold') : 'badge-err'" x-text="status ? (status.db.ok ? 'OK' : 'FAIL') : '…'"></span>
+            </div>
+            <p x-show="status && status.db.kind === 'memory'" class="mt-3 text-xs text-gold-100/90">DATABASE_URL set nahi hai. Abhi changes memory me hain aur restart pe chale jayenge. Render me DATABASE_URL (Neon) daalo.</p>
+            <p x-show="status && status.db.error" class="mt-3 text-xs text-rose-300 break-words" x-text="status && status.db.error"></p>
+          </div>
+          <div class="glass rounded-2xl p-6 md:col-span-2">
+            <p class="text-xs uppercase tracking-[0.2em] text-slate-500 flex items-center gap-2">Webhook URL <span class="tip tip-l" tabindex="0" data-tip="Meta app → Webhooks → Instagram me Callback URL yahi hona chahiye.">?</span></p>
+            <div class="mt-4 flex flex-col sm:flex-row gap-3">
+              <code class="field text-sm !py-3 break-all text-gold-100" x-text="status ? status.webhook_url : '…'"></code>
+              <button type="button" class="btn-gold rounded-xl px-5 py-3 text-sm shrink-0" @click="copyWebhook()" x-text="copied ? 'Copied ✓' : 'Copy'"></button>
+            </div>
+          </div>
+          <div class="glass rounded-2xl p-6">
+            <p class="text-xs uppercase tracking-[0.2em] text-slate-500">Health check</p>
+            <p class="text-sm text-slate-400 mt-3">Server chal raha hai ya nahi, ek click me dekho.</p>
+            <div class="mt-4 flex items-center gap-3 flex-wrap">
+              <button type="button" class="btn-ghost rounded-xl px-4 py-2.5 text-sm" @click="runHealth()">Check karo</button>
+              <span x-show="healthResult" class="badge" :class="healthResult && healthResult.ok ? 'badge-ok' : 'badge-err'" x-text="healthText"></span>
+            </div>
+          </div>
+          <div class="glass rounded-2xl p-6">
+            <p class="text-xs uppercase tracking-[0.2em] text-slate-500">Session</p>
+            <p class="text-sm text-slate-400 mt-3">Password badalna ho to Render me ADMIN_PASSWORD badlo. Isse sab devices se logout ho jayega.</p>
+            <button type="button" class="btn-ghost rounded-xl px-4 py-2.5 text-sm mt-4" @click="logout()">Logout</button>
+          </div>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <!-- ============ BOTTOM NAV (mobile) ============ -->
+  <nav class="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-ink-950/90 backdrop-blur-xl border-t border-white/[0.06] grid grid-cols-4" style="padding-bottom: env(safe-area-inset-bottom)">
+    <template x-for="n in nav" :key="n.id">
+      <button type="button" @click="go(n.id)" class="flex flex-col items-center gap-1 py-2.5 text-[11px] transition-colors" :class="activeNav === n.id ? 'text-gold-300' : 'text-slate-500'">
+        <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" x-html="n.icon"></svg>
+        <span x-text="n.label"></span>
+      </button>
+    </template>
+  </nav>
+
+  <div x-show="toastMsg" x-cloak x-transition.opacity role="status"
+       class="fixed z-50 bottom-20 lg:bottom-6 right-4 left-4 sm:left-auto sm:max-w-sm rounded-xl px-4 py-3 text-sm shadow-card border backdrop-blur-xl"
+       :class="toastErr ? 'bg-rose-950/90 border-rose-400/30 text-rose-100' : 'bg-ink-800/95 border-gold-400/30 text-gold-100'" x-text="toastMsg"></div>
+</div>
+
+<script>
+const ICONS = {
+  home: '<path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V20a1 1 0 0 0 1 1h4v-6h4v6h4a1 1 0 0 0 1-1V9.5"/>',
+  automations: '<path d="M13 2 4.5 13.5H11L10 22l8.5-11.5H12L13 2Z"/>',
+  logs: '<path d="M8 6h13M8 12h13M8 18h13"/><path d="M3.5 6h.01M3.5 12h.01M3.5 18h.01"/>',
+  settings: '<path d="M4 7h9M17 7h3M4 12h3M11 12h9M4 17h11M19 17h1"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="17" r="2"/>',
+};
+
+const STEPS = [
+  { title: "Post chuno", hint: "Kis post ya reel pe comment aane par ye automation chalegi.", pv: "post" },
+  { title: "Trigger words", hint: "Comment me ye words aaye to bot turant kaam shuru karega.", pv: "comment" },
+  { title: "Public reply", hint: "Comment ke neeche bot inme se ek reply karega, taaki sabko dikhe ki DM gaya.", pv: "reply" },
+  { title: "Pehla DM", hint: "Commenter ko DM me pehla message aur ek button jayega.", pv: "dm" },
+  { title: "Follow condition", hint: "On ho to content sirf unko milega jo aapko follow karte hain.", pv: "follow" },
+  { title: "Deliver karo", hint: "Button dabane (aur follow check) ke baad ye cheezein DM me jayengi.", pv: "deliver" },
+  { title: "Review & Publish", hint: "Sab ek baar check karo aur automation live karo.", pv: null },
+];
+
+const EVENT_LABELS = {
+  comment_matched: "Comment match hua", dm_sent: "DM bheja", dm_failed: "DM fail",
+  public_reply_sent: "Public reply bheja", public_reply_failed: "Public reply fail",
+  follow_gate: "Follow maanga", not_following: "Follow nahi kiya", follow_check_error: "Follow check fail",
+  delivered: "Content deliver hua", deliver_failed: "Delivery fail", rule_missing: "Automation nahi mili",
+  rule_off: "Automation off thi", comment_error: "Comment error", postback_error: "Button error",
+  startup_check: "Bot start check", token_refreshed: "Token refresh", token_refresh_failed: "Token refresh fail",
+};
+
+const LOG_FILTERS = [
+  ["", "Sab events"], ["errors", "Sirf errors"], ["comment_matched", "Comment match"], ["dm_sent", "DM bheja"],
+  ["public_reply_sent", "Public reply"], ["follow_gate", "Follow maanga"], ["not_following", "Follow nahi kiya"],
+  ["delivered", "Content deliver"], ["startup_check", "Bot start"],
+];
+
+const validUrl = (u) => {
+  try { const x = new URL(String(u || "").trim()); return x.protocol === "https:" && x.hostname.includes("."); }
+  catch (_) { return false; }
+};
+const slugify = (s) => String(s || "").toLowerCase().trim().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "automation";
+
+function blankRule() {
+  return {
+    name: "", post_id: "any", post_meta: null, keyword_mode: "contains", keywords: [],
+    public_replies: ["@{{username}} DM check karo 📩", "@{{username}} Bhej diya ✅ inbox dekho", "@{{username}} Sent! 📬 DM me hai"],
+    opening_message: "Hey! 👋 Jo tumne maanga tha wo ready hai. Neeche button dabao, main bhej deta hoon 👇",
+    opening_button_label: "Yes, send it",
+    require_follow: true,
+    follow_message: "Almost there! ❤️ Pehle follow karo, phir \"I've followed\" dabao 👇",
+    follow_profile_label: "View profile", follow_confirm_label: "I've followed",
+    not_followed_message: "Hmm, abhi follow nahi dikha 🤔 Follow karke dobara dabao 👇",
+    delivery_steps: [{ type: "text", text: "", title: "", url: "" }],
+    utm: false,
+  };
+}
+
+function toEditable(r) {
+  const b = blankRule();
+  const s = (v) => (typeof v === "string" ? v : "");
+  return {
+    name: s(r.name), post_id: r.post_id || "any", post_meta: r.post_meta ? { ...r.post_meta } : null,
+    keyword_mode: r.keyword_mode || "contains", keywords: [...(r.keywords || [])], public_replies: [...(r.public_replies || [])],
+    opening_message: s(r.opening_message), opening_button_label: s(r.opening_button_label) || b.opening_button_label,
+    require_follow: !!r.require_follow, follow_message: s(r.follow_message),
+    follow_profile_label: s(r.follow_profile_label) || b.follow_profile_label,
+    follow_confirm_label: s(r.follow_confirm_label) || b.follow_confirm_label,
+    not_followed_message: s(r.not_followed_message),
+    delivery_steps: (r.delivery_steps || []).map((d) => ({ type: d.type, text: s(d.text), title: s(d.title), url: s(d.url) })),
+    utm: !!r.utm,
+  };
+}
+
+function studio() {
+  return {
+    nav: [
+      { id: "home", label: "Home", icon: ICONS.home },
+      { id: "automations", label: "Automations", icon: ICONS.automations },
+      { id: "logs", label: "Logs", icon: ICONS.logs },
+      { id: "settings", label: "Settings", icon: ICONS.settings },
+    ],
+    view: "home", loading: true,
+    stats: { triggers: 0, dms_sent: 0, active: 0, delivered: 0, automations: 0 },
+    recent: [], rules: [], status: null,
+    logs: [], logType: "", logsLoading: false, logFilters: LOG_FILTERS,
+    posts: [], postsLoading: false, postsLoaded: false, postsError: "",
+    toastMsg: "", toastErr: false, toastTimer: null,
+    steps: STEPS, step: 1, form: blankRule(), editingId: null, saving: false, errors: [], stepErr: [],
+    showPreview: false, kwInput: "", suggested: ["prompt", "link", "pdf", "guide", "free"],
+    healthResult: null, copied: false,
+
+    async init() {
+      const v = (location.hash || "").slice(1);
+      if (["home", "automations", "logs", "settings"].includes(v)) this.view = v;
+      window.addEventListener("hashchange", () => {
+        const h = (location.hash || "").slice(1);
+        if (["home", "automations", "logs", "settings"].includes(h) && h !== this.view) this.go(h);
+      });
+      await Promise.allSettled([this.loadStats(), this.loadRules(), this.loadStatus()]);
+      this.loading = false;
+      if (this.view === "logs") this.loadLogs();
+      this.$watch("step", () => this.$nextTick(() => this.scrollPreview()));
+      this.$watch("showPreview", (on) => on && this.$nextTick(() => this.scrollPreview()));
+    },
+
+    // ---------- helpers ----------
+    async api(path, opts = {}) {
+      const r = await fetch(path, {
+        method: opts.method || "GET", credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: opts.body ? JSON.stringify(opts.body) : undefined,
+      });
+      if (r.status === 401) { location.href = "/admin"; throw new Error("Login karo"); }
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) { const e = new Error(d.error || "Kuch gadbad hui (" + r.status + ")"); e.errors = d.errors || []; throw e; }
+      return d;
+    },
+    toast(msg, err = false) {
+      this.toastMsg = msg; this.toastErr = err;
+      clearTimeout(this.toastTimer);
+      this.toastTimer = setTimeout(() => (this.toastMsg = ""), 3400);
+    },
+    fmt(n) { return Number(n || 0).toLocaleString("en-IN"); },
+    label(t) { return EVENT_LABELS[t] || t; },
+    ruleName(id) { const r = this.rules.find((x) => x.id === id); return r ? r.name : ""; },
+    isLive(r) { return !!(r.enabled && !r.draft); },
+    hasKw(k) { return this.form.keywords.some((x) => x.toLowerCase() === k.toLowerCase()); },
+    validUrl,
+    // sirf image steps ka src set ho (link URLs ko image samajh ke har keystroke pe request na jaye)
+    isImage(s) { return s.type === "image" && validUrl(s.url); },
+    fmtTime(ts) {
+      try { return new Intl.DateTimeFormat("en-IN", { timeZone: "Asia/Kolkata", day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" }).format(new Date(ts)); }
+      catch (_) { return String(ts); }
+    },
+    ago(ts) {
+      const s = Math.max(0, (Date.now() - new Date(ts).getTime()) / 1000);
+      if (s < 60) return "abhi";
+      if (s < 3600) return Math.floor(s / 60) + " min pehle";
+      if (s < 86400) return Math.floor(s / 3600) + " ghante pehle";
+      return Math.floor(s / 86400) + " din pehle";
+    },
+
+    get activeNav() { return this.view === "wizard" ? "automations" : this.view; },
+    get account() { return (this.status && this.status.account) || "aapka_account"; },
+    get connected() { return !!(this.status && this.status.token === "OK"); },
+    get statCards() {
+      return [
+        { key: "triggers", label: "Total triggers", value: this.stats.triggers, sub: "comments jin pe bot chala",
+          tip: "Kitni baar kisi comment ne aapki automation chalayi (sab automations milake)." },
+        { key: "dms", label: "DMs sent", value: this.stats.dms_sent, sub: this.fmt(this.stats.delivered) + " ko content deliver hua",
+          tip: "Kitne logon ko pehla DM (button wala) successfully gaya. Pichhle 90 din ka count." },
+        { key: "active", label: "Active automations", value: this.stats.active, sub: "kul " + this.fmt(this.stats.automations) + " automations",
+          tip: "Abhi ON aur live automations. Draft aur OFF wali isme nahi gini jaati." },
+      ];
+    },
+    get checklist() {
+      return [
+        { label: "Bot connected", done: this.connected,
+          hint: !this.status ? "Check ho raha hai…" : this.connected ? "@" + this.account + " se juda hai" : "Token check fail hua, Settings dekho" },
+        { label: "Post chuno", done: this.rules.some((r) => r.post_id !== "any"), hint: "Kisi automation ke liye apni reel / post chuno" },
+        { label: "Pehli automation banao", done: this.rules.some((r) => r.enabled && !r.draft), hint: "Wizard se 2 minute me ban jayegi" },
+        { label: "Test karo", done: this.stats.dms_sent > 0, hint: "Dusre account se comment karke DM aata hai ya nahi dekho" },
+      ];
+    },
+
+    // ---------- navigation + data ----------
+    go(v) {
+      this.view = v;
+      history.replaceState(null, "", "#" + v);
+      window.scrollTo({ top: 0, behavior: "smooth" });
+      if (v === "home") { this.loadStats(); this.loadRules(); }
+      if (v === "automations") this.loadRules();
+      if (v === "logs") this.loadLogs();
+      if (v === "settings") this.loadStatus();
+    },
+    async loadStats() { try { const d = await this.api("/api/admin/stats"); this.stats = d.stats; this.recent = d.recent; } catch (e) { this.toast(e.message, true); } },
+    async loadRules() { try { this.rules = (await this.api("/api/admin/rules")).rules; } catch (e) { this.toast(e.message, true); } },
+    async loadStatus() { try { this.status = await this.api("/api/admin/status"); } catch (e) { this.toast(e.message, true); } },
+    async loadLogs() {
+      this.logsLoading = true;
+      try { this.logs = (await this.api("/api/admin/logs?limit=100" + (this.logType ? "&type=" + encodeURIComponent(this.logType) : ""))).events; }
+      catch (e) { this.toast(e.message, true); }
+      this.logsLoading = false;
+    },
+    async loadPosts(refresh = false) {
+      this.postsLoading = true; this.postsError = "";
+      try { this.posts = (await this.api("/api/admin/posts" + (refresh ? "?refresh=1" : ""))).posts; this.postsLoaded = true; }
+      catch (e) { this.postsError = e.message; }
+      this.postsLoading = false;
+    },
+
+    // ---------- automations list ----------
+    async toggle(r) {
+      try {
+        const d = await this.api("/api/admin/rules/" + r.id + "/toggle", { method: "POST" });
+        Object.assign(r, d.rule);
+        this.toast(this.isLive(d.rule) ? "Automation ON ho gayi" : "Automation OFF ho gayi");
+        this.loadStats();
+      } catch (e) { this.toast(e.message, true); }
+    },
+    async duplicate(r) {
+      try {
+        await this.api("/api/admin/rules/" + r.id + "/duplicate", { method: "POST" });
+        await this.loadRules();
+        this.toast("Copy ban gayi. Wo OFF hai, edit karke ON karo.");
+      } catch (e) { this.toast(e.message, true); }
+    },
+    async remove(r) {
+      if (!confirm('"' + r.name + '" delete karni hai? Ye wapas nahi aayegi.')) return;
+      try {
+        await this.api("/api/admin/rules/" + r.id, { method: "DELETE" });
+        this.rules = this.rules.filter((x) => x.id !== r.id);
+        this.toast("Delete ho gayi");
+        this.loadStats();
+      } catch (e) { this.toast(e.message, true); }
+    },
+
+    // ---------- wizard ----------
+    openWizard(form, id) {
+      this.form = form; this.editingId = id; this.step = 1;
+      this.errors = []; this.stepErr = []; this.kwInput = ""; this.showPreview = false;
+      this.view = "wizard";
+      history.replaceState(null, "", "#automations");
+      window.scrollTo({ top: 0 });
+      if (!this.postsLoaded && !this.postsLoading) this.loadPosts();
+      this.$nextTick(() => this.scrollPreview());
+    },
+    newAutomation() { this.openWizard(blankRule(), null); },
+    editRule(r) { this.openWizard(toEditable(r), r.id); },
+    checkStep(s) {
+      const f = this.form, e = [];
+      if (s === 2 && f.keyword_mode !== "any_word" && !f.keywords.length) e.push('Kam se kam ek trigger word daalo, ya "Any word" chuno.');
+      if (s === 4) {
+        if (!f.opening_message.trim()) e.push("Pehla DM message likho.");
+        if (!f.opening_button_label.trim()) e.push("Button ka naam likho.");
+      }
+      if (s === 5 && f.require_follow) {
+        if (!f.follow_message.trim()) e.push("Follow message likho.");
+        if (!f.not_followed_message.trim()) e.push("Retry message likho.");
+        if (!f.follow_profile_label.trim() || !f.follow_confirm_label.trim()) e.push("Dono buttons ke naam likho.");
+      }
+      if (s === 6) {
+        if (!f.delivery_steps.length) e.push("Kam se kam ek step add karo.");
+        f.delivery_steps.forEach((d, i) => {
+          if (d.type === "text" && !d.text.trim()) e.push("Step " + (i + 1) + ": text likho.");
+          if (d.type === "link_button" && !d.title.trim()) e.push("Step " + (i + 1) + ": button ka naam likho.");
+          if (d.type !== "text" && !validUrl(d.url)) e.push("Step " + (i + 1) + ": poora https:// link daalo.");
+        });
+      }
+      return e;
+    },
+    next() {
+      this.stepErr = this.checkStep(this.step);
+      if (this.stepErr.length) return;
+      if (this.step < 7) this.step++;
+      this.scrollFormIntoView();
+    },
+    back() { this.stepErr = []; if (this.step > 1) this.step--; this.scrollFormIntoView(); },
+    goStep(n) {
+      if (n <= this.step) { this.stepErr = []; this.step = n; return; }
+      for (let s = this.step; s < n; s++) {
+        const e = this.checkStep(s);
+        if (e.length) { this.step = s; this.stepErr = e; return; }
+      }
+      this.stepErr = []; this.step = n;
+    },
+    scrollFormIntoView() {
+      const el = this.$refs.formCard;
+      if (el && el.getBoundingClientRect().top < 0) el.scrollIntoView({ behavior: "smooth", block: "start" });
+    },
+    autoName() {
+      const f = this.form;
+      if (f.keyword_mode !== "any_word" && f.keywords[0]) return '"' + f.keywords[0] + '" automation';
+      if (f.post_meta && f.post_meta.caption) return f.post_meta.caption.split(/\s+/).slice(0, 5).join(" ");
+      return "Automation " + new Date().toLocaleDateString("en-IN", { day: "2-digit", month: "short" });
+    },
+    async save(draft) {
+      this.errors = [];
+      if (!draft) {
+        for (let s = 1; s <= 6; s++) {
+          const e = this.checkStep(s);
+          if (e.length) { this.step = s; this.stepErr = e; return; }
+        }
+      }
+      if (!this.form.name.trim()) this.form.name = this.autoName().slice(0, 80);
+      this.saving = true;
+      try {
+        const body = { ...this.form, draft };
+        const d = this.editingId
+          ? await this.api("/api/admin/rules/" + this.editingId, { method: "PUT", body })
+          : await this.api("/api/admin/rules", { method: "POST", body });
+        this.editingId = d.rule.id;
+        await this.loadRules();
+        this.loadStats();
+        if (draft) this.toast("Draft save ho gaya. Abhi live nahi hai.");
+        else { this.toast("Automation live hai! 🎉"); this.go("automations"); }
+      } catch (e) {
+        this.errors = e.errors && e.errors.length ? e.errors : [e.message];
+      }
+      this.saving = false;
+    },
+
+    // step 1
+    postThumb(p) { return p.media_type === "VIDEO" ? (p.thumbnail_url || "") : (p.media_url || p.thumbnail_url || ""); },
+    mediaLabel(t) { return { VIDEO: "Reel", IMAGE: "Photo", CAROUSEL_ALBUM: "Carousel" }[t] || "Post"; },
+    selectPost(p) {
+      if (!p) { this.form.post_id = "any"; this.form.post_meta = null; return; }
+      this.form.post_id = p.id;
+      this.form.post_meta = { thumbnail_url: this.postThumb(p), caption: (p.caption || "").slice(0, 200), permalink: p.permalink || "", media_type: p.media_type || "" };
+    },
+    // step 2
+    setAnyWord(on) {
+      if (on) this.form.keyword_mode = "any_word";
+      else if (this.form.keyword_mode === "any_word") this.form.keyword_mode = "contains";
+      this.stepErr = [];
+    },
+    addKeyword(raw) {
+      String(raw || "").split(",").map((s) => s.trim()).filter(Boolean).forEach((k) => {
+        if (!this.hasKw(k) && this.form.keywords.length < 30) this.form.keywords.push(k.slice(0, 50));
+      });
+      this.kwInput = ""; this.stepErr = [];
+    },
+    kwKey(e) {
+      if (e.key === "Enter" || e.key === ",") { e.preventDefault(); this.addKeyword(this.kwInput); }
+      else if (e.key === "Backspace" && !this.kwInput && this.form.keywords.length) this.form.keywords.pop();
+    },
+    // step 3
+    addReply() { if (this.form.public_replies.length < 10) this.form.public_replies.push("@{{username}} "); },
+    insertVar(i) {
+      const el = document.getElementById("reply-" + i);
+      const v = this.form.public_replies[i] || "";
+      const pos = el && typeof el.selectionStart === "number" ? el.selectionStart : v.length;
+      this.form.public_replies[i] = v.slice(0, pos) + "{{username}}" + v.slice(pos);
+      this.$nextTick(() => { if (el) { el.focus(); el.selectionStart = el.selectionEnd = pos + 12; } });
+    },
+    // step 6
+    stepTypeLabel(t) { return { text: "Text message", link_button: "Link button", image: "Image" }[t] || t; },
+    addStep(type) {
+      if (this.form.delivery_steps.length >= 10) return;
+      this.form.delivery_steps.push(type === "link_button"
+        ? { type, text: "Yahan dekho 👇", title: "", url: "https://" }
+        : { type, text: "", title: "", url: type === "image" ? "https://" : "" });
+      this.stepErr = [];
+    },
+    moveStep(i, d) {
+      const a = this.form.delivery_steps, j = i + d;
+      if (j < 0 || j >= a.length) return;
+      a.splice(j, 0, a.splice(i, 1)[0]);
+    },
+    utmUrl(u) {
+      try {
+        const x = new URL(u.trim());
+        if (!x.searchParams.has("utm_source")) x.searchParams.set("utm_source", "ig_dm");
+        if (!x.searchParams.has("utm_campaign")) x.searchParams.set("utm_campaign", slugify(this.form.name || this.autoName()));
+        return x.toString();
+      } catch (_) { return u; }
+    },
+    // step 7
+    get summary() {
+      const f = this.form;
+      const replies = f.public_replies.filter((x) => x.trim()).length;
+      return [
+        { k: "Post", step: 1, v: f.post_id === "any" ? "Koi bhi post / reel" : (f.post_meta && f.post_meta.caption ? '"' + f.post_meta.caption.slice(0, 60) + '"' : "Post " + f.post_id) },
+        { k: "Trigger", step: 2, v: f.keyword_mode === "any_word" ? "Har comment (Any word)" : (f.keyword_mode === "exact" ? "Exact: " : "Contains: ") + (f.keywords.join(", ") || "—") },
+        { k: "Public reply", step: 3, v: replies ? replies + " variations (random)" : "Band (sirf DM)" },
+        { k: "Pehla DM", step: 4, v: (f.opening_message || "—").slice(0, 70) + "  [" + (f.opening_button_label || "—") + "]" },
+        { k: "Follow", step: 5, v: f.require_follow ? "Haan, pehle follow zaruri" : "Nahi, seedha content" },
+        { k: "Deliver", step: 6, v: f.delivery_steps.map((d) => this.stepTypeLabel(d.type)).join(" → ") + (f.utm ? "  · UTM on" : "") },
+      ];
+    },
+    get testChecklist() {
+      const f = this.form;
+      const kw = f.keyword_mode === "any_word" ? "kuch bhi" : '"' + (f.keywords[0] || "prompt") + '"';
+      return [
+        "Kisi dusre IG account se " + (f.post_id === "any" ? "kisi bhi post" : "is post") + " pe " + kw + " comment karo.",
+        "Comment ke neeche public reply aaya?",
+        'DM me "' + (f.opening_button_label || "Yes, send it") + '" button dabao.',
+        ...(f.require_follow ? ['Follow karke "' + (f.follow_confirm_label || "I've followed") + '" dabao.'] : []),
+        "Content mila? Logs page pe har step dikhega.",
+      ];
+    },
+
+    // ---------- live preview ----------
+    get pvThumb() { return (this.form.post_meta && this.form.post_meta.thumbnail_url) || ""; },
+    get pvComment() { return this.form.keyword_mode === "any_word" ? "Wow, ye amazing hai 🔥" : (this.form.keywords[0] || "prompt"); },
+    get pvReply() {
+      const r = this.form.public_replies.find((x) => x.trim());
+      return r ? r.split("{{username}}").join("aapka_follower") : "";
+    },
+    pvHi(key) { return this.view === "wizard" && STEPS[this.step - 1].pv === key ? "pv-hi" : ""; },
+    scrollPreview() {
+      const screen = this.$refs.screen;
+      if (!screen || !screen.offsetParent) return;
+      const key = STEPS[this.step - 1].pv;
+      const el = key ? screen.querySelector('[data-pv="' + key + '"]') : null;
+      if (key && (!el || !el.offsetParent)) return;
+      screen.scrollTo({ top: el ? Math.max(0, el.offsetTop - 40) : 0, behavior: "smooth" });
+    },
+
+    // ---------- settings ----------
+    get healthText() {
+      const h = this.healthResult;
+      if (!h) return "";
+      return h.ok ? "OK · " + h.ms + " ms · uptime " + h.uptime + "s" : "FAIL · server jawab nahi de raha";
+    },
+    async copyWebhook() {
+      try { await navigator.clipboard.writeText(this.status.webhook_url); this.copied = true; setTimeout(() => (this.copied = false), 1800); }
+      catch (_) { this.toast("Copy nahi hua, haath se select karke copy karo", true); }
+    },
+    async runHealth() {
+      this.healthResult = null;
+      const t = Date.now();
+      try {
+        const r = await fetch("/health", { cache: "no-store" });
+        const d = await r.json();
+        this.healthResult = { ok: r.ok && d.ok, ms: Date.now() - t, uptime: d.uptime };
+      } catch (_) { this.healthResult = { ok: false, ms: Date.now() - t }; }
+    },
+    async logout() {
+      try { await fetch("/api/admin/logout", { method: "POST", credentials: "same-origin" }); } catch (_) {}
+      location.href = "/admin";
+    },
+  };
+}
+</script>
+</body>
+</html>
