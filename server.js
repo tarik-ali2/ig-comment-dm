@@ -199,31 +199,7 @@ app.get("/auth/me", (req, res) => {
   res.json({ user });
 });
 
-// ---------- Meta OAuth: Connect Instagram ----------
-app.get("/auth/instagram", (req, res) => {
-  const state = crypto.randomBytes(16).toString("hex");
-  req.session_oauth_state = state;
-  const redirectUri = `${publicBase() || `${req.protocol}://${req.get("host")}`}/auth/instagram/callback`;
-  const url = `https://www.facebook.com/v18.0/dialog/oauth?client_id=${APP_SECRETS[0]}&redirect_uri=${encodeURIComponent(redirectUri)}&state=${state}&scope=instagram_basic,instagram_manage_messages,pages_show_list,pages_messaging`;
-  res.redirect(url);
-});
-
-app.get("/auth/instagram/callback", async (req, res) => {
-  try {
-    const { code, state } = req.query;
-    if (!code) return res.redirect("/admin#settings?error=no_code");
-    const redirectUri = `${publicBase() || `${req.protocol}://${req.get("host")}`}/auth/instagram/callback`;
-    const tokenR = await fetch(`https://graph.facebook.com/v18.0/oauth/access_token?client_id=${APP_SECRETS[0]}&client_secret=${APP_SECRETS[1] || APP_SECRETS[0]}&redirect_uri=${encodeURIComponent(redirectUri)}&code=${code}`);
-    const tokenData = await tokenR.json();
-    if (!tokenData.access_token) return res.redirect("/admin#settings?error=token_fail");
-    // get user's IG accounts via pages
-    const pagesR = await fetch(`https://graph.facebook.com/v18.0/me/accounts?access_token=${tokenData.access_token}`);
-    const pagesData = await pagesR.json();
-    res.redirect("/admin#settings?instagram=connected");
-  } catch (e) {
-    res.redirect("/admin#settings?error=callback_fail");
-  }
-});
+// OAuth routes are in lib/admin.js under /api/admin/oauth/instagram
 
 // ---------- helpers ----------
 const seen = new Map();

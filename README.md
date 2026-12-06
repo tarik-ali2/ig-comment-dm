@@ -1,5 +1,7 @@
 # Click Bro — Instagram Comment → DM Bot (ManyChat-style)
 
+**Phase 2: Multi-user auth, Connect Instagram, Meta OAuth**
+
 Flow:
 1. Comment me keyword match hua -> turant **public reply with @mention** + DM me **"Yes, send it"** button
 2. Button dabaya -> **"Follow me first"** (View profile + I've followed)
@@ -26,6 +28,8 @@ Startup log me dekho: `[startup] token OK -> @username` ya `TOKEN/ID CHECK FAIL`
 - `DATABASE_URL` — Neon Postgres connection string. Khali ho to bot memory DB pe chalta hai (restart pe dashboard wale changes chale jaate hain)
 - `ADMIN_PASSWORD` — dashboard login password. Khali ho to `/admin` band rehta hai (bot chalta rehta hai)
 - `TOKEN_ENC_KEY` — (optional) DB me saved Instagram tokens ki encryption key. Na ho to `APP_SECRET` se banti hai. Ek baar set karke mat badlo, warna saved tokens decrypt nahi honge (.env wala account khud theek ho jata hai)
+- `META_APP_ID` — Facebook App ID (OAuth ke liye)
+- `META_APP_SECRET` — Facebook App Secret (OAuth token exchange ke liye)
 - `IG_ACCESS_TOKEN` ke pehle "EAA" se start hota hai to code khud graph.facebook.com v27.0 use karta hai, "IGAA" se start hota hai to graph.instagram.com v21.0
 - EAA token kabhi expire nahi hota, refresh ki zarurat nahi. IGAA token 60 din ka hota hai, bot khud refresh karta hai.
 
@@ -39,6 +43,20 @@ Startup log me dekho: `[startup] token OK -> @username` ya `TOKEN/ID CHECK FAIL`
 7. Usi page se **IG User ID** bhi copy karo
 8. Webhooks -> Instagram -> Callback URL: `https://YOUR-DOMAIN/webhook`, Verify token = .env wala VERIFY_TOKEN
 9. Subscribe fields: **comments**, **messages**, **messaging_postbacks** (buttons ke liye zaruri)
+
+## Connect Instagram via OAuth (Phase 2)
+Dashboard > Settings me "Connect Instagram" button hai. Click karte hi Meta login page pe redirect ho jate hain. Login hone ke baad token automatically save ho jata hai (encrypted).
+
+Required env vars:
+- `META_APP_ID` — Facebook App ID
+- `META_APP_SECRET` — Facebook App Secret
+- `APP_SECRET` — Webhook signature secret (already required)
+
+Steps:
+1. Meta App dashboard -> Settings > Basic -> App ID aur App Secret copy karo
+2. .env me `META_APP_ID` aur `META_APP_SECRET` add karo
+3. Valid OAuth Redirect URIs me `https://YOUR-DOMAIN/api/admin/oauth/callback` add karo
+4. Deploy karo, dashboard > Settings > "Connect Instagram"
 
 ## Dashboard (/admin)
 `https://<service>.onrender.com/admin` kholo -> ADMIN_PASSWORD se login.
