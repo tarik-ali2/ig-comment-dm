@@ -770,7 +770,10 @@
                 </li>
               </template>
             </ul>
-            <p x-show="!accounts.length" class="text-sm text-slate-500 mt-4">Load ho raha hai…</p>
+            <p x-show="!accounts.length" class="text-sm text-slate-500 mt-4">Koi account connected nahi hai. Neeche button se connect karo.</p>
+            <button type="button" x-show="!accounts.length" class="btn-gold rounded-xl px-5 py-2.5 text-sm mt-4 w-full" @click="connectInstagram()">
+              <span x-text="oauthBusy ? 'Redirecting to Meta…' : '＋ Connect Instagram'"></span>
+            </button>
           </div>
           <div class="glass rounded-2xl p-6">
             <p class="text-xs uppercase tracking-[0.2em] text-slate-500">Phone app</p>
@@ -904,7 +907,7 @@ function studio() {
     steps: STEPS, step: 1, form: blankRule(), editingId: null, saving: false, errors: [], stepErr: [],
     showPreview: false, kwInput: "", suggested: ["prompt", "link", "pdf", "guide", "free"],
     healthResult: null, copied: false,
-    accounts: [], canInstall: !!window.__bip,
+    accounts: [], oauthBusy: false, canInstall: !!window.__bip,
     isStandalone: window.matchMedia("(display-mode: standalone)").matches || window.navigator.standalone === true,
 
     async init() {
@@ -1000,6 +1003,10 @@ function studio() {
     async loadRules() { try { this.rules = (await this.api("/api/admin/rules")).rules; } catch (e) { this.toast(e.message, true); } },
     async loadStatus() { try { this.status = await this.api("/api/admin/status"); } catch (e) { this.toast(e.message, true); } },
     async loadAccounts() { try { this.accounts = (await this.api("/api/admin/accounts")).accounts; } catch (e) { this.toast(e.message, true); } },
+    connectInstagram() {
+      this.oauthBusy = true;
+      window.location.href = "/api/admin/oauth/instagram";
+    },
     async loadLogs() {
       this.logsLoading = true;
       try { this.logs = (await this.api("/api/admin/logs?limit=100" + (this.logType ? "&type=" + encodeURIComponent(this.logType) : ""))).events; }
