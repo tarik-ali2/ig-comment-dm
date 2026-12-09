@@ -346,7 +346,7 @@ async function handleComment(acct, c) {
   if (!commentId || alreadyHandled("c:" + commentId)) return;
   if (from.id === acct.ig_user_id) return; // apne hi reply pe loop nahi
 
-  const rule = matchRule(await store.listRules({ accountId: acct.id }), text, media && media.id);
+  const rule = matchRule(await store.activeRules(acct.id), text, media && media.id); // memory cache, DB query nahi
   if (!rule) return;
   log(`[match] ${rule.id} @${from.username}: ${text}`);
   const username = from.username || "";

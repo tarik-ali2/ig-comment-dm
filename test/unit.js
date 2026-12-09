@@ -422,6 +422,35 @@ test("store: CRUD, trigger count, events filter, stats, prune", async () => {
   assert.strictEqual(await s.getRule("r1"), null);
 });
 
+test("store: live rules cache — sirf ON+published, cache se, app ke har rule change pe fresh", async () => {
+  const { newDb } = require("pg-mem");
+  const { Pool } = newDb().adapters.createPg();
+  const pool = new Pool();
+  const s = createStore(pool, "memory");
+  await s.migrate();
+  const { account } = await s.bootstrap({ owner: { id: "u_owner" }, account: acctInput() });
+  const other = await s.upsertAccount({ ...acctInput({ ig_user_id: "2000" }), user_id: "u_owner" });
+  const ids = async (acc) => (await s.activeRules(acc)).map((r) => r.id).sort();
+  await s.createRule("on1", live(), account.id);
+  await s.createRule("off1", { ...live(), enabled: false }, account.id);
+  await s.createRule("dr1", { ...live(), draft: true }, account.id);
+  await s.createRule("oth", live(), other.id);
+  assert.deepStrictEqual(await ids(account.id), ["on1"]);
+  assert.deepStrictEqual(await ids(other.id), ["oth"], "account-wise");
+  // DB me seedha (app ke bahar) badla: cache hit, purana hi milta hai
+  await pool.query("UPDATE rules SET enabled = false WHERE id = 'on1'");
+  assert.deepStrictEqual(await ids(account.id), ["on1"], "cache se aaya, DB query nahi");
+  // app se koi bhi change -> turant fresh
+  await s.updateRule("off1", { ...(await s.getRule("off1")), enabled: true });
+  assert.deepStrictEqual(await ids(account.id), ["off1"]);
+  await s.createRule("new1", live(), account.id);
+  assert.deepStrictEqual(await ids(account.id), ["new1", "off1"]);
+  await s.deleteRule("new1");
+  assert.deepStrictEqual(await ids(account.id), ["off1"]);
+  await s.incrementTrigger("off1"); // trigger count se matching nahi badalti
+  assert.deepStrictEqual(await ids(account.id), ["off1"]);
+});
+
 // ---------- safety (Meta-safe sending) ----------
 const SF = require("../lib/safety");
 
