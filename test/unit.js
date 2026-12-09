@@ -422,6 +422,87 @@ test("store: CRUD, trigger count, events filter, stats, prune", async () => {
   assert.strictEqual(await s.getRule("r1"), null);
 });
 
+// ---------- safety (Meta-safe sending) ----------
+const SF = require("../lib/safety");
+
+test("safety: STOP/START sirf poore message par, Hinglish + punctuation", () => {
+  for (const t of ["STOP", "Stop!!", " band karo ", "Mat bhejo.", "unsubscribe", "nahi chahiye"]) assert.ok(SF.isOptOut(t), t);
+  for (const t of ["stop the video", "price?", "", null, "don't stop"]) assert.ok(!SF.isOptOut(t), String(t));
+  for (const t of ["START", "start", "Chalu karo"]) assert.ok(SF.isOptIn(t), t);
+  assert.ok(!SF.isOptIn("start kab hoga"));
+});
+
+test("safety: env numbers + warm-up limits", () => {
+  assert.strictEqual(SF.envNum(undefined, 5), 5);
+  assert.strictEqual(SF.envNum("", 5), 5);
+  assert.strictEqual(SF.envNum("0", 5), 0, "0 valid hai");
+  assert.strictEqual(SF.envNum("abc", 5), 5);
+  assert.strictEqual(SF.envNum("-3", 5), 5);
+  assert.ok(SF.envOn(undefined) && SF.envOn("on") && !SF.envOn("off") && !SF.envOn("0") && !SF.envOn("FALSE"));
+  assert.strictEqual(SF.warmupLimit(0, 1000), 100);
+  assert.strictEqual(SF.warmupLimit(3, 1000), 200);
+  assert.strictEqual(SF.warmupLimit(6.9, 1000), 400);
+  assert.strictEqual(SF.warmupLimit(7, 1000), 1000);
+  assert.strictEqual(SF.warmupLimit(0, 50), 50, "max warm-up se kam ho to max");
+  assert.strictEqual(SF.warmupLimit(0, 1000, false), 1000, "warm-up off");
+  assert.strictEqual(SF.warmupLimit(30, 0), Infinity, "0 = no limit");
+  assert.strictEqual(SF.warmupLimit(NaN, 1000), 1000, "connect date pata nahi = warm-up nahi");
+  assert.strictEqual(SF.stepDelayMs(1000, () => 0), 1000);
+  assert.strictEqual(SF.stepDelayMs(1000, () => 1), 2000);
+  assert.strictEqual(SF.stepDelayMs(0), 0);
+});
+
+test("safety: pacer — account-wise line, gap, hourly cap queue karta hai (skip nahi)", async () => {
+  let t = 0;
+  const waits = [];
+  const sleep = async (ms) => { waits.push(Math.round(ms)); t += ms; };
+  const paced = SF.createPacer({ gapMs: 2000, hourlyLimit: 3, sleep, now: () => t, random: () => 0 });
+  const order = [];
+  await Promise.all([1, 2, 3, 4].map((i) => paced("a1", async () => order.push(["a1", i, t]))));
+  assert.deepStrictEqual(order.map((o) => o[1]), [1, 2, 3, 4], "order same");
+  assert.deepStrictEqual(order.slice(0, 3).map((o) => o[2]), [0, 2000, 4000], "2 sec gap");
+  assert.strictEqual(order[3][2], 3600 * 1000, "4th ghante ke baad (hourly cap 3)");
+  const before = waits.length;
+  await paced("b2", async () => order.push(["b2", 1, t]));
+  assert.strictEqual(waits.length, before, "dusre account ki line alag, wait nahi");
+  // fail hua kaam line nahi todta
+  await assert.rejects(paced("a1", async () => { throw new Error("x"); }));
+  assert.strictEqual(await paced("a1", async () => "ok"), "ok");
+});
+
+test("safety: daily cap — DB se seed, limit, release, din badle to reset", async () => {
+  let day = "2026-12-01", seeds = 0;
+  const cap = SF.createDailyCap({ today: () => day, limitFor: () => 3, seed: async () => { seeds++; return 2; } });
+  const a = { id: "a1" };
+  const r1 = await cap.reserve(a);
+  assert.deepStrictEqual([r1.ok, r1.used, r1.limit], [true, 3, 3], "restart se pehle ke 2 + ye 1");
+  const r2 = await cap.reserve(a);
+  assert.strictEqual(r2.ok, false, "limit poori");
+  r1.release(); r1.release(); // dobara release se double nahi
+  assert.strictEqual((await cap.reserve(a)).ok, true, "fail DM ka slot wapas");
+  assert.strictEqual((await cap.reserve(a)).ok, false);
+  assert.strictEqual(seeds, 1, "seed din me ek baar");
+  day = "2026-12-02";
+  assert.strictEqual((await cap.reserve(a)).used, 3, "naya din: seed + 1");
+  const broken = SF.createDailyCap({ today: () => day, limitFor: () => 1, seed: async () => { throw new Error("db"); } });
+  assert.strictEqual((await broken.reserve(a)).ok, true, "seed fail ho to bhi chale");
+});
+
+test("store: opt-out (STOP/START) account-wise, contacts/leads par asar nahi", async () => {
+  const s = openStore({});
+  await s.migrate();
+  const { account } = await s.bootstrap({ owner: { id: "u_owner" }, account: acctInput() });
+  assert.strictEqual(await s.isOptedOut(account.id, "u9"), false);
+  assert.ok(await s.setOptOut({ accountId: account.id, igsid: "u9" }));
+  await s.setOptOut({ accountId: account.id, igsid: "u9" }); // dobara STOP: error nahi
+  assert.strictEqual(await s.isOptedOut(account.id, "u9"), true);
+  assert.strictEqual(await s.isOptedOut("other", "u9"), false, "dusre account par nahi");
+  assert.strictEqual((await s.listContacts({ accountId: account.id })).total, 0, "STOP se lead nahi banta");
+  await s.setOptOut({ accountId: account.id, igsid: "u9", optedOut: false });
+  assert.strictEqual(await s.isOptedOut(account.id, "u9"), false);
+  assert.strictEqual(await s.setOptOut({ accountId: account.id, igsid: "" }), false);
+});
+
 (async () => {
   let failed = 0;
   for (const t of tests) {

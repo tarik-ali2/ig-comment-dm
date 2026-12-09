@@ -845,12 +845,13 @@ const EVENT_LABELS = {
   rule_off: "Automation off thi", comment_error: "Comment error", postback_error: "Button error",
   account_unknown: "Anjaan account", webhook_error: "Webhook error",
   startup_check: "Bot start check", token_refreshed: "Token refresh", token_refresh_failed: "Token refresh fail",
+  opt_out: "STOP (DM band)", opt_in: "START (DM chalu)",
 };
 
 const LOG_FILTERS = [
   ["", "Sab events"], ["errors", "Sirf errors"], ["comment_matched", "Comment match"], ["dm_sent", "DM bheja"],
   ["public_reply_sent", "Public reply"], ["follow_gate", "Follow maanga"], ["not_following", "Follow nahi kiya"],
-  ["delivered", "Content deliver"], ["startup_check", "Bot start"],
+  ["delivered", "Content deliver"], ["startup_check", "Bot start"], ["opt_out", "STOP / opt-out"],
 ];
 
 const validUrl = (u) => {

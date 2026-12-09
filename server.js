@@ -12,6 +12,7 @@ const { makeRedactor, dbPassword, tokenKey, encryptToken, decryptToken, fingerpr
 const { tokenKind, graphTarget, resolveAccount, publicAccount } = require("./lib/accounts");
 const { createAdmin, createSession, getSession, SESSION_COOKIE } = require("./lib/admin");
 const { CONTACT_TYPES, dayKey, isBot } = require("./lib/analytics");
+const { isOptOut, isOptIn, envNum, envOn, warmupLimit, stepDelayMs, createPacer, createDailyCap } = require("./lib/safety");
 
 const { APP_SECRET, VERIFY_TOKEN, IG_ACCESS_TOKEN, IG_USER_ID, PORT = 3000, DATABASE_URL, ADMIN_PASSWORD, TOKEN_ENC_KEY } = process.env;
 
@@ -21,6 +22,15 @@ for (const [k, v] of Object.entries({ APP_SECRET, VERIFY_TOKEN, IG_ACCESS_TOKEN,
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const APP_SECRETS = String(APP_SECRET || "").split(",").map((x) => x.trim()).filter(Boolean);
+
+// Meta-safe sending (README "Account safety"). Ye hamare conservative defaults hain, Meta ke official numbers nahi.
+const SAFETY = {
+  gapMs: envNum(process.env.DM_GAP_MS, 2000),            // ek account se do comment-DM ke beech kam se kam (2-3 sec)
+  hourlyLimit: envNum(process.env.DM_HOURLY_LIMIT, 200), // ghante me max comment-DM (Meta cap 750); zyada aaye to line me rukte hain
+  dailyLimit: envNum(process.env.DM_DAILY_LIMIT, 1000),  // din me max comment-DM (0 = no limit); upar wale skip + log
+  stepDelayMs: envNum(process.env.DM_STEP_DELAY_MS, 1000), // delivery messages ke beech (1-2 sec)
+  warmup: envOn(process.env.DM_WARMUP),                  // naya account: din 1-2: 100, 3-4: 200, 5-7: 400
+};
 
 const ENC_KEY = tokenKey(TOKEN_ENC_KEY || APP_SECRET); // ig_accounts.token_enc ki key
 const OWNER = { id: "u_owner", name: "Owner", role: "owner" };
@@ -57,7 +67,8 @@ async function loadAccounts() {
     let token;
     try { token = decryptToken(ENC_KEY, r.token_enc); }
     catch (_) { logErr(`[account] @${r.username || r.ig_user_id}: token decrypt nahi hua (TOKEN_ENC_KEY badla?), skip`); continue; }
-    next.set(r.id, { id: r.id, ig_user_id: r.ig_user_id, username: r.username || "", token, kind: r.token_kind || tokenKind(token), enabled: r.enabled !== false });
+    next.set(r.id, { id: r.id, ig_user_id: r.ig_user_id, username: r.username || "", token, kind: r.token_kind || tokenKind(token), enabled: r.enabled !== false,
+      connectedAt: r.created_at ? new Date(r.created_at).getTime() : NaN }); // warm-up ke liye
   }
   accounts.clear();
   for (const [k, v] of next) accounts.set(k, v);
@@ -210,6 +221,17 @@ function alreadyHandled(id) {
   seen.set(id, now);
   return false;
 }
+// har account ki apni line (gap + hourly cap) aur roz ki limit (warm-up ke saath, restart ke baad DB se gin'ti)
+const paced = createPacer({ gapMs: SAFETY.gapMs, hourlyLimit: SAFETY.hourlyLimit });
+const dailyCap = createDailyCap({
+  today: () => dayKey(),
+  limitFor: (acct) => warmupLimit((Date.now() - acct.connectedAt) / 86400000, SAFETY.dailyLimit, SAFETY.warmup),
+  seed: async (acct, day) => (await store.dailyStats({ accountId: acct.id, fromDay: day }))
+    .filter((r) => r.day === day && r.type === "dm_sent").reduce((n, r) => n + r.count, 0),
+});
+const STOP_REPLY = "Theek hai 👍 Ab aapko automatic messages nahi aayenge. Wapas chalu karne ke liye START likhein.";
+const START_REPLY = "Done ✅ Automatic messages phir se chalu. Band karne ke liye STOP likhein.";
+
 const pick = (a) => a[Math.floor(Math.random() * a.length)];
 const fill = (s, vars) => String(s || "").replace(/{{(\w+)}}/g, (_, k) => vars[k] ?? "");
 
@@ -302,17 +324,18 @@ async function stepMessage(step, rule, acct, igsid) {
 }
 
 async function deliver(acct, igsid, rule) {
-  let sent = 0, failed = 0;
+  let sent = 0, failed = 0, first = true;
   for (const step of rule.delivery_steps || []) {
     const msg = await stepMessage(step, rule, acct, igsid);
     if (!msg) continue;
+    if (!first) await sleep(stepDelayMs(SAFETY.stepDelayMs)); // messages ke beech insaan jaisa gap
+    first = false;
     try { await send(acct, { id: igsid }, msg); sent++; }
     catch (e) {
       failed++;
       logErr("[deliver]", step.type, e.message);
       fail(`Delivery fail (${step.type})`, { rule, igsid }, e.message);
     }
-    await sleep(700);
   }
   if (sent) event("delivered", { rule, igsid, detail: `${sent} message bheje${failed ? `, ${failed} fail` : ""}` });
 }
@@ -332,18 +355,48 @@ async function handleComment(acct, c) {
   store.incrementTrigger(rule.id).catch((e) => logErr("[trigger_count]", e.message));
   event("comment_received", { ...who, detail: String(text || "").slice(0, 200) });
 
-  // Public reply (@mention) aur DM dono TURANT, parallel me
-  const tasks = [send(acct, { comment_id: commentId }, openingMsg(rule))];
-  if (rule.public_replies && rule.public_replies.length)
-    tasks.push(publicReply(acct, commentId, fill(pick(rule.public_replies), { username })));
-
-  const [dm, pub] = await Promise.allSettled(tasks);
-  if (dm.status === "fulfilled") { log(`[dm sent] @${username}`); event("dm_sent", who); }
-  else { logErr(`[dm failed] ${dm.reason.message}`); fail("DM fail", who, dm.reason.message); }
-  if (pub) {
-    if (pub.status === "fulfilled") { log("[public reply sent]"); event("public_reply_sent", who); }
-    else { logErr(`[public reply failed] ${pub.reason.message}`); fail("Public reply fail", who, pub.reason.message); }
+  // safety: jisne DM me STOP bola use bot na DM kare na reply
+  if (from.id && await store.isOptedOut(acct.id, from.id)) {
+    log(`[opt-out] @${username} ne STOP bola tha -> skip`);
+    return event("opt_out", { ...who, detail: "Pehle STOP bola tha, isliye DM / reply nahi bheja" });
   }
+  // safety: roz ki limit (naye account pe warm-up) — limit ke upar skip + log
+  const slot = await dailyCap.reserve(acct);
+  if (!slot.ok) {
+    logErr(`[limit] aaj ki DM limit (${slot.limit}) poori -> @${username} skip`);
+    return fail("Daily DM limit", who, `aaj ${slot.limit} DM ho chuke, ye comment skip kiya (kal se phir chalega)`);
+  }
+
+  // Public reply (@mention) aur DM saath me, lekin account ki line me: gap + hourly cap (ek saath burst nahi)
+  await paced(acct.id, async () => {
+    const tasks = [send(acct, { comment_id: commentId }, openingMsg(rule))];
+    if (rule.public_replies && rule.public_replies.length)
+      tasks.push(publicReply(acct, commentId, fill(pick(rule.public_replies), { username })));
+
+    const [dm, pub] = await Promise.allSettled(tasks);
+    if (dm.status === "fulfilled") { log(`[dm sent] @${username}`); event("dm_sent", who); }
+    else { slot.release(); logErr(`[dm failed] ${dm.reason.message}`); fail("DM fail", who, dm.reason.message); }
+    if (pub) {
+      if (pub.status === "fulfilled") { log("[public reply sent]"); event("public_reply_sent", who); }
+      else { logErr(`[public reply failed] ${pub.reason.message}`); fail("Public reply fail", who, pub.reason.message); }
+    }
+  });
+}
+
+// DM me sirf STOP / START jaise poore message ko bot sambhalta hai; baaki DMs insaan ke liye chhod deta hai
+async function handleMessage(acct, ev) {
+  const igsid = ev.sender && ev.sender.id;
+  const msg = ev.message || {};
+  if (!igsid || igsid === acct.ig_user_id || msg.is_echo || !msg.text) return;
+  const stop = isOptOut(msg.text);
+  if (!stop && !isOptIn(msg.text)) return;
+  if (msg.mid && alreadyHandled("m:" + msg.mid)) return;
+  if (!stop && !(await store.isOptedOut(acct.id, igsid))) return; // START tabhi jab pehle STOP kiya ho
+  await store.setOptOut({ accountId: acct.id, igsid, optedOut: stop });
+  log(`[${stop ? "opt-out" : "opt-in"}] ${igsid}`);
+  event(stop ? "opt_out" : "opt_in", { account: acct, igsid,
+    detail: stop ? "DM me STOP bola: ab is insaan ko automation DM nahi jayenge" : "DM me START bola: automation DM phir chalu" });
+  await send(acct, { id: igsid }, { text: stop ? STOP_REPLY : START_REPLY });
 }
 
 async function handlePostback(acct, ev) {
@@ -402,7 +455,8 @@ let warnedFallback = false;
 async function handleEntry(entry) {
   const comments = (entry.changes || []).filter((ch) => ch.field === "comments");
   const postbacks = (entry.messaging || []).filter((ev) => ev.postback);
-  if (!comments.length && !postbacks.length) return;
+  const optMsgs = (entry.messaging || []).filter((ev) => ev.message && !ev.message.is_echo && (isOptOut(ev.message.text) || isOptIn(ev.message.text)));
+  if (!comments.length && !postbacks.length && !optMsgs.length) return;
 
   await ready();
   const { account: acct, matched } = resolveAccount([...accounts.values()], entry.id);
@@ -421,6 +475,10 @@ async function handleEntry(entry) {
   for (const ev of postbacks) handlePostback(acct, ev).catch((e) => {
     logErr("[postback]", e.message);
     fail("Button error", { account: acct, igsid: ev.sender && ev.sender.id }, e.message);
+  });
+  for (const ev of optMsgs) handleMessage(acct, ev).catch((e) => {
+    logErr("[message]", e.message);
+    fail("STOP/START error", { account: acct, igsid: ev.sender && ev.sender.id }, e.message);
   });
 }
 
@@ -570,6 +628,8 @@ const pruneEvents = () => ready().then(() => store.pruneEvents(90)).catch((e) =>
 app.listen(PORT, () => {
   log(`Server on :${PORT}`);
   if (!ADMIN_PASSWORD) log("[admin] ADMIN_PASSWORD nahi hai -> /admin dashboard band");
+  log(`[safety] comment-DM gap ${SAFETY.gapMs}ms, max ${SAFETY.hourlyLimit || "∞"}/ghanta, ${SAFETY.dailyLimit || "∞"}/din` +
+    `${SAFETY.warmup ? " (naye account pe 7 din warm-up)" : ""}, STOP/START opt-out on`);
   setTimeout(verifyAccount, 500);
   // har 6 ghante check, din me ek hi snapshot save hota hai
   setTimeout(snapshotFollowers, Number(process.env.FOLLOWER_SNAPSHOT_DELAY_MS || 15000));

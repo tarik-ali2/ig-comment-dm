@@ -140,4 +140,22 @@ Image/PDF ke liye public URL chahiye (Supabase Storage, Cloudinary, Drive direct
 ## Limits
 - Private reply: 1 comment = 1 message, 7 din ke andar
 - Button dabane ke baad 24 ghante tak free messages allowed
-- Public reply aur DM button dono ek saath (parallel) jaate hain
+- Public reply aur DM button dono ek saath jaate hain (account ki line me, neeche dekho)
+
+## Account safety (Meta suspend na kare)
+Bot sirf Meta ke official API se chalta hai (password/scraping nahi) aur sirf unhe DM karta hai jinhone comment kiya ya button dabaya. Upar se ye guards hain:
+
+| Guard | Kya karta hai | Default (env) |
+|---|---|---|
+| Gap | Ek account se do comment-DM ke beech 2–3 sec, ek saath burst nahi | `DM_GAP_MS=2000` |
+| Hourly cap | Ghante me max 200 comment-DM; zyada aaye to **line me rukte hain** (skip nahi). Meta ka documented cap private replies ke liye 750/ghanta hai | `DM_HOURLY_LIMIT=200` |
+| Daily cap | Din me max 1000; upar wale comment skip + Logs me "Daily DM limit" | `DM_DAILY_LIMIT=1000` (0 = off) |
+| Warm-up | Naya connect hua account: din 1–2: 100, din 3–4: 200, din 5–7: 400, phir daily cap | `DM_WARMUP=on` |
+| Step delay | Delivery messages ke beech 1–2 sec | `DM_STEP_DELAY_MS=1000` |
+| STOP / START | DM me sirf "STOP" / "band karo" / "mat bhejo" / "unsubscribe" likhne par us insaan ko automation DM + public reply band (confirmation jata hai). "START" / "chalu karo" se wapas chalu. Logs me "STOP (DM band)" | hamesha on |
+
+- Ye numbers hamare conservative choices hain, Meta ke official limits nahi. Meta limits badal sakta hai.
+- Line aur gin'ti memory me hai: server restart pe line me ruke comments chale jaate hain; daily gin'ti DB se wapas aa jaati hai.
+- Account pehle se automation chala raha hai to warm-up ki zarurat nahi: `DM_WARMUP=off`.
+- Baaki DMs (STOP/START ke alawa) bot nahi chhedta — wo aap khud reply karo.
+- Apni taraf se bhi: opening message me spammy words / bahut saare links mat daalo, aur comment-to-DM sirf apne posts pe chalao.

@@ -64,7 +64,9 @@ async function run(TOKEN) {
   // DATABASE_URL / GRAPH_VERSION khaali: local .env ki values test me na aayein (dotenv set vars override nahi karta)
   const env = { ...process.env, APP_SECRET: `${SECRET},${OTHER_SECRET}`, VERIFY_TOKEN: "v", IG_ACCESS_TOKEN: TOKEN, IG_USER_ID: ME, IG_USERNAME: "ram_ram_1819",
     GRAPH_BASE: "http://localhost:4010", GRAPH_VERSION: "", PORT: "4011", TOKEN_REFRESH_DELAY_MS: "200", DATABASE_URL: "", ADMIN_PASSWORD: ADMIN_PW,
-    FOLLOWER_SNAPSHOT_DELAY_MS: "300", PUBLIC_URL: "", RENDER_EXTERNAL_URL: "" };
+    FOLLOWER_SNAPSHOT_DELAY_MS: "300", PUBLIC_URL: "", RENDER_EXTERNAL_URL: "",
+    // safety: test me gap 0 (warna har comment 2-3 sec rukta), step delay chhota; limits default jaise
+    DM_GAP_MS: "0", DM_STEP_DELAY_MS: "200", DM_HOURLY_LIMIT: "200", DM_DAILY_LIMIT: "1000", DM_WARMUP: "on" };
   const BROWSER_UA = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/124 Mobile Safari/537.36 Instagram 320.0";
   // tracked link (/r/<code>) kholo: redirect location + status
   const open = async (url, { method = "GET", ua = BROWSER_UA } = {}) => {
@@ -78,11 +80,11 @@ async function run(TOKEN) {
 
   try {
     console.log(`\n=== mode: ${FB ? "EAA (Unified, graph.facebook.com)" : "IGAA (Instagram login)"} ===`);
-    // server fully start hone tak health par poll (Windows timing fix)
-    for (let i = 0; i < 50; i++) {
+    // server + DB fully ready hone tak health par poll (Windows timing fix; DB "connecting" ho to pehla comment late hota hai)
+    for (let i = 0; i < 75; i++) {
       try {
         const hr = await fetch(`${BASE}/health`);
-        if (hr.status === 200) break;
+        if (hr.status === 200 && (await hr.json()).db !== "connecting") break;
       } catch (_) {}
       await sleep(200);
     }
@@ -385,6 +387,39 @@ async function run(TOKEN) {
     const dump = JSON.stringify([logs.body, stats.body, status.body, allRules.body, accts.body]) + serverOutput;
     for (const s of [TOKEN, "NEWTOKEN", SECRET, OTHER_SECRET, ADMIN_PW]) assert.ok(!dump.includes(s), "secret leak: " + s.slice(0, 3) + "…");
     console.log("✔ token / app secret / admin password UI ya logs me nahi");
+
+    // 15) safety: STOP -> automation DM + public reply band, START -> phir chalu; normal DMs bot nahi chhedta
+    const dm = (mid, text, extra = {}) =>
+      post({ object: "instagram", entry: [{ id: ME, messaging: [{ sender: { id: USER }, recipient: { id: ME }, message: { mid, text, ...extra } }] }] });
+    b4 = sent().length;
+    await dm("mx1", "hello, price kya hai?");
+    await dm("mx2", "START"); // STOP kiye bina START: chup
+    await dm("mx3", "stop", { is_echo: true }); // apna hi bheja message (echo) ignore
+    await sleep(400);
+    assert.strictEqual(sent().length, b4, "normal DM / bina STOP ke START / echo par bot chup");
+    await dm("ms1", "Stop!!");
+    await dm("ms1", "Stop!!"); // Meta retry: duplicate mid
+    await sleep(400);
+    m = sent().slice(b4);
+    assert.ok(m.length === 1 && m[0].recipient.id === USER && /START/.test(m[0].message.text), "STOP confirmation ek baar");
+    b4 = sent().length;
+    await comment("c30", "prompt", "m3");
+    await sleep(500);
+    assert.strictEqual(sent().length, b4, "STOP ke baad comment par DM nahi");
+    assert.ok(!calls.some((c) => c.url.endsWith("/c30/replies")), "STOP ke baad public reply bhi nahi");
+    await dm("ms2", "start");
+    await sleep(400);
+    m = sent().slice(b4);
+    assert.ok(m.length === 1 && /STOP/.test(m[0].message.text), "START confirmation");
+    await comment("c31", "prompt", "m3");
+    await sleep(500);
+    assert.strictEqual(sent().length, b4 + 2, "START ke baad comment DM phir chalu");
+    assert.strictEqual(lastOpenPayload(), "OPEN:ai-prompt");
+    const optLogs = (await admin("GET", "/api/admin/logs?type=opt_out")).body.events;
+    assert.strictEqual(optLogs.length, 2, "opt_out logs: STOP + skip hua comment");
+    assert.strictEqual((await admin("GET", "/api/admin/logs?type=opt_in")).body.events.length, 1);
+    assert.ok(/\[safety\] comment-DM gap 0ms, max 200\/ghanta, 1000\/din \(naye account pe 7 din warm-up\)/.test(serverOutput), "safety settings startup log");
+    console.log("✔ safety: STOP -> DM/reply band, START -> chalu, normal DM/echo/duplicate par bot chup");
 
     res = await fetch(`${BASE}/api/admin/logout`, { method: "POST", headers: { Cookie: cookie } });
     assert.ok(/Max-Age=0/.test(res.headers.get("set-cookie") || ""));
