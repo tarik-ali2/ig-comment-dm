@@ -25,6 +25,9 @@ async function run(TOKEN) {
       calls.push({ method: req.method, url: req.url, body, auth: req.headers.authorization });
       res.setHeader("Content-Type", "application/json");
       if (req.url.includes("/refresh_access_token")) return res.end(JSON.stringify({ access_token: "NEWTOKEN", expires_in: 5184000 }));
+      // OAuth (Connect Instagram): code -> long token, phir /me se IG user
+      if (req.url.includes("/oauth/access_token")) return res.end(JSON.stringify({ access_token: "IGAAsecondtok", token_type: "bearer" }));
+      if (req.method === "GET" && req.url.includes("/me?fields=id,username")) return res.end(JSON.stringify({ id: "2222", username: "second_acct" }));
       if (req.method === "GET" && req.url.includes(`/${USER}?fields=is_user_follow_business`))
         return res.end(JSON.stringify({ is_user_follow_business: following }));
       if (req.method === "GET" && req.url.includes(`/${ME}/media?`)) {
@@ -63,7 +66,8 @@ async function run(TOKEN) {
 
   // DATABASE_URL / GRAPH_VERSION khaali: local .env ki values test me na aayein (dotenv set vars override nahi karta)
   const env = { ...process.env, APP_SECRET: `${SECRET},${OTHER_SECRET}`, VERIFY_TOKEN: "v", IG_ACCESS_TOKEN: TOKEN, IG_USER_ID: ME, IG_USERNAME: "ram_ram_1819",
-    GRAPH_BASE: "http://localhost:4010", GRAPH_VERSION: "", PORT: "4011", TOKEN_REFRESH_DELAY_MS: "200", DATABASE_URL: "", ADMIN_PASSWORD: ADMIN_PW,
+    GRAPH_BASE: "http://localhost:4010", GRAPH_VERSION: "", META_GRAPH_BASE: "http://localhost:4010", META_GRAPH_VERSION: "v1",
+    META_APP_ID: "123456", META_APP_SECRET: "metasecret", PORT: "4011", TOKEN_REFRESH_DELAY_MS: "200", DATABASE_URL: "", ADMIN_PASSWORD: ADMIN_PW,
     FOLLOWER_SNAPSHOT_DELAY_MS: "300", PUBLIC_URL: "", RENDER_EXTERNAL_URL: "",
     // safety: test me gap 0 (warna har comment 2-3 sec rukta), step delay chhota; limits default jaise
     DM_GAP_MS: "0", DM_STEP_DELAY_MS: "200", DM_HOURLY_LIMIT: "200", DM_DAILY_LIMIT: "1000", DM_WARMUP: "on" };
@@ -382,11 +386,58 @@ async function run(TOKEN) {
     assert.strictEqual((await fetch(`${BASE}/api/admin/accounts`)).status, 401, "accounts bina login band");
     console.log("✔ multi-account: accounts list (token nahi), rules/events account-wise");
 
+    // 13b) Connect Instagram (2nd account): OAuth code->token->/me->save(encrypted), auto-switch, phir disconnect
+    const locOf = (h) => new URL(h, BASE); // relative/absolute dono
+    const o1 = await fetch(`${BASE}/api/admin/oauth/instagram`, { headers: { Cookie: cookie }, redirect: "manual" });
+    assert.strictEqual(o1.status, 302, "oauth redirect");
+    const oauthUrl = locOf(o1.headers.get("location"));
+    assert.ok(oauthUrl.searchParams.get("client_id") === "123456", "Meta app id redirect me");
+    const state = oauthUrl.searchParams.get("state");
+    assert.ok(state && state.startsWith("u_admin."), "state = session user id (CSRF)");
+    // galat state (kisi aur ka) -> reject
+    const badState = await fetch(`${BASE}/api/admin/oauth/callback?code=x&state=u_other.x`, { headers: { Cookie: cookie }, redirect: "manual" });
+    assert.ok(locOf(badState.headers.get("location")).hash.includes("error=state_mismatch"), "CSRF state mismatch");
+    const o2 = await fetch(`${BASE}/api/admin/oauth/callback?code=xyz&state=${encodeURIComponent(state)}`, { headers: { Cookie: cookie }, redirect: "manual" });
+    assert.strictEqual(o2.status, 302);
+    assert.ok(locOf(o2.headers.get("location")).hash.includes("instagram=connected"), "connect redirect success");
+    await sleep(300);
+    const accts2 = await admin("GET", "/api/admin/accounts");
+    assert.strictEqual(accts2.body.accounts.length, 2, "2nd account DB me save");
+    const sec = accts2.body.accounts.find((x) => x.ig_user_id === "2222");
+    assert.ok(sec && sec.active && sec.connected && sec.username === "second_acct", "2nd account active + connected");
+    assert.ok(sec.token_kind === "IGAA", "token kind IGAA");
+    // dashboard ab 2nd account ke rules dekh raha hai (khali), primary ke nahi
+    const secRules = await admin("GET", "/api/admin/rules");
+    assert.strictEqual(secRules.body.rules.length, 0, "active account (2nd) ke rules khali");
+    const st = await admin("GET", "/api/admin/status");
+    assert.strictEqual(st.body.accounts, 2, "status: 2 connected accounts");
+    assert.strictEqual(st.body.active_account, sec.id, "active account = 2nd");
+    // wapas primary par switch karo
+    assert.strictEqual((await admin("POST", `/api/admin/accounts/${acc.id}/switch`)).status, 200);
+    const back = await admin("GET", "/api/admin/rules");
+    assert.ok(back.body.rules.length, "primary par wapas: rules phir mile");
+    // disconnect 2nd account: rules save rahe, bot band, reconnect se wapas
+    assert.strictEqual((await admin("POST", `/api/admin/accounts/${sec.id}/disconnect`)).status, 200);
+    const accts3 = await admin("GET", "/api/admin/accounts");
+    const sec2 = accts3.body.accounts.find((x) => x.ig_user_id === "2222");
+    assert.ok(sec2 && sec2.connected === false && sec2.active === false, "disconnect: off + inactive");
+    assert.strictEqual((await admin("POST", `/api/admin/accounts/${sec.id}/switch`)).status, 400, "off account switch nahi hota");
+    assert.strictEqual((await admin("POST", `/api/admin/accounts/${sec.id}/connect`)).status, 200, "reconnect");
+    const accts4 = await admin("GET", "/api/admin/accounts");
+    assert.ok(accts4.body.accounts.find((x) => x.ig_user_id === "2222").connected === true, "reconnect ho gaya");
+    await admin("POST", `/api/admin/accounts/${acc.id}/switch`); // wapas primary
+    // primary disconnect nahi
+    assert.strictEqual((await admin("POST", `/api/admin/accounts/${acc.id}/disconnect`)).status, 400, "primary disconnect nahi");
+    console.log("✔ Connect Instagram: OAuth 2nd account (encrypted + auto-switch), switch, disconnect + reconnect");
+
     // 14) secrets kahin nahi dikhne chahiye (API responses + server logs)
-    const allRules = await admin("GET", "/api/admin/rules");
-    const dump = JSON.stringify([logs.body, stats.body, status.body, allRules.body, accts.body]) + serverOutput;
-    for (const s of [TOKEN, "NEWTOKEN", SECRET, OTHER_SECRET, ADMIN_PW]) assert.ok(!dump.includes(s), "secret leak: " + s.slice(0, 3) + "…");
-    console.log("✔ token / app secret / admin password UI ya logs me nahi");
+    const status2 = await admin("GET", "/api/admin/status");
+    const acctsAll = await admin("GET", "/api/admin/accounts");
+    const rulesNow = await admin("GET", "/api/admin/rules");
+    const dump = JSON.stringify([logs.body, stats.body, status2.body, rulesNow.body, acctsAll.body]) + serverOutput;
+    for (const s of [TOKEN, "NEWTOKEN", "IGAAsecondtok", SECRET, OTHER_SECRET, ADMIN_PW, "metasecret"])
+      assert.ok(!dump.includes(s), "secret leak: " + s.slice(0, 6) + "…");
+    console.log("✔ token / app secret / admin password UI ya logs me nahi (2nd account token bhi)");
 
     // 15) safety: STOP -> automation DM + public reply band, START -> phir chalu; normal DMs bot nahi chhedta
     const dm = (mid, text, extra = {}) =>

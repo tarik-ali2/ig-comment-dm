@@ -50,6 +50,44 @@ const accounts = new Map(); // id -> { id, ig_user_id, username, token, kind, en
 // DB connect hone se pehle bhi startup check / refresh .env wale account se chal sake
 let primary = { id: null, ig_user_id: IG_USER_ID, username: process.env.IG_USERNAME || "", token: envToken, kind: tokenKind(IG_ACCESS_TOKEN), enabled: true };
 
+// dashboard ka "abhi manage kar raha account": primary ke alawa koi bhi connected account.
+// primary hamesha enabled rehta hai (disconnect ke aage guard hai); activeId primary ho to primary hi use hota hai.
+let activeId = null; // account id, ya null = primary
+const activeAccount = () => (activeId && activeId !== primary.id ? (accounts.get(activeId) || primary) : primary);
+
+async function activateAccount(id) {
+  if (id == null || String(id) === String(primary.id)) { activeId = null; return primary; } // primary
+  const row = accounts.get(id);
+  if (!row) { const err = new Error("account connected nahi hai (disconnect hai ya nahi hai)"); err.status = 400; throw err; }
+  activeId = String(id);
+  if (row.enabled === false) { await store.setAccountEnabled(id, true); row.enabled = true; }
+  return row;
+}
+
+// OAuth / reconnect: DB row ko decrypt karke memory me laao, phir active banao
+async function connectAccount(id) {
+  const row = await store.getAccount(id);
+  if (!row) { const err = new Error("account nahi mila"); err.status = 404; throw err; }
+  if (String(row.id) === String(primary.id)) return activateAccount(primary.id);
+  let token;
+  try { token = decryptToken(ENC_KEY, row.token_enc); }
+  catch (_) { const err = new Error("token decrypt nahi hua (TOKEN_ENC_KEY badli?), reconnect karo"); err.status = 400; throw err; }
+  accounts.set(row.id, { id: row.id, ig_user_id: row.ig_user_id, username: row.username || "", token, kind: row.token_kind || tokenKind(token), enabled: true,
+    connectedAt: row.created_at ? new Date(row.created_at).getTime() : NaN });
+  await store.setAccountEnabled(row.id, true);
+  activeId = String(row.id);
+  log(`[account] @${row.username || row.ig_user_id} connected`);
+  return accounts.get(row.id);
+}
+
+async function disconnectAccount(id) {
+  if (String(id) === String(primary.id)) throw new Error("primary (.env) account disconnect nahi ho sakta — .env se hatao");
+  await store.setAccountEnabled(id, false);
+  accounts.delete(id);
+  if (activeId === String(id)) activeId = null;
+  log(`[account] ${String(id)} disconnected (rules/logs save rehte hain; reconnect pe phir active)`);
+}
+
 // logs, events aur UI me kabhi koi secret na jaye
 const redact = makeRedactor(() => [
   IG_ACCESS_TOKEN, primary.token, ...[...accounts.values()].map((a) => a.token),
@@ -137,27 +175,34 @@ const fail = (where, opts, message) => event("error", { ...opts, detail: `${wher
 
 async function refreshToken() {
   await ready().catch(() => {}); // DB / account load ke beech refresh na ho (warna naya token kho sakta hai)
-  const acct = primary;
-  if (acct.kind === "EAA") return; // system-user token (EAA) expire nahi hota, refresh ki zarurat nahi
-  try {
-    const { base } = graphTarget("IGAA");
-    const r = await fetch(`${base}/refresh_access_token?grant_type=ig_refresh_token&access_token=${encodeURIComponent(acct.token)}`);
-    const d = await r.json().catch(() => ({}));
-    if (!r.ok || !d.access_token) throw new Error(JSON.stringify(d));
-    const target = primary; // request ke beech DB wala account aa gaya ho to usi pe lagao
-    acct.token = target.token = d.access_token;
+  // har connected (enabled) IGAA account ka token refresh (EAA expire nahi hota). Primary (.env wala) ke liye token file bhi.
+  const targets = [primary, ...[...accounts.values()].filter((a) => a.enabled && a.id !== primary.id)];
+  for (const acct of targets) {
+    if (acct.kind !== "IGAA") continue; // system-user token (EAA) refresh nahi hota
+    const isPrimary = acct.id === primary.id || !acct.id;
     try {
-      fs.mkdirSync(path.dirname(TOKEN_FILE), { recursive: true });
-      fs.writeFileSync(TOKEN_FILE, JSON.stringify({ token: target.token, origin: ORIGIN, refreshedAt: new Date().toISOString() }));
-    } catch (_) {}
-    // DB me bhi (encrypted) taaki Render restart/redeploy ke baad bhi naya token mile
-    if (target.id) await store.updateAccountToken(target.id, encryptToken(ENC_KEY, target.token)).catch((e) => logErr("[token] DB save fail:", e.message));
-    const days = Math.round((d.expires_in || 0) / 86400);
-    log(`[token] refreshed, valid ~${days} din`);
-    event("system", { account: target, detail: `Token refresh: ~${days} din valid` });
-  } catch (e) {
-    logErr("[token] refresh fail (token 24 ghante se purana aur expire nahi hona chahiye):", e.message);
-    fail("Token refresh fail", { account: acct }, e.message);
+      const { base } = graphTarget("IGAA");
+      const r = await fetch(`${base}/refresh_access_token?grant_type=ig_refresh_token&access_token=${encodeURIComponent(acct.token)}`);
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok || !d.access_token) throw new Error(JSON.stringify(d));
+      acct.token = d.access_token;
+      if (isPrimary) {
+        // .env wale account ka refreshed token file me bhi (fingerprint-based), DB me bhi
+        try {
+          fs.mkdirSync(path.dirname(TOKEN_FILE), { recursive: true });
+          fs.writeFileSync(TOKEN_FILE, JSON.stringify({ token: acct.token, origin: ORIGIN, refreshedAt: new Date().toISOString() }));
+        } catch (_) {}
+        if (primary.id) await store.updateAccountToken(primary.id, encryptToken(ENC_KEY, acct.token)).catch((e) => logErr("[token] DB save fail:", e.message));
+      } else {
+        await store.updateAccountToken(acct.id, encryptToken(ENC_KEY, acct.token)).catch((e) => logErr("[token] DB save fail:", e.message));
+      }
+      const days = Math.round((d.expires_in || 0) / 86400);
+      log(`[token] @${acct.username || acct.ig_user_id || "?"} refreshed, valid ~${days} din`);
+      event("system", { account: acct, detail: `Token refresh: ~${days} din valid` });
+    } catch (e) {
+      logErr(`[token] @${acct.username || acct.ig_user_id || "?"} refresh fail (token 24 ghante se purana aur expire nahi hona chahiye):`, e.message);
+      fail("Token refresh fail", { account: acct }, e.message);
+    }
   }
 }
 
@@ -547,31 +592,35 @@ app.post("/api/users", async (req, res) => {
 });
 
 // ---------- admin dashboard ----------
-let tokenCache = { t: 0, v: null };
+let tokenCache = { key: "", t: 0, v: null };
 async function tokenStatus() {
-  if (tokenCache.v && Date.now() - tokenCache.t < 60 * 1000) return tokenCache.v;
+  const acct = activeAccount(), key = acct.id || "env";
+  if (tokenCache.v && tokenCache.key === key && Date.now() - tokenCache.t < 60 * 1000) return tokenCache.v;
   let v;
   try {
-    const d = await graph(primary, "GET", `/${primary.ig_user_id}?fields=username`);
-    v = { token: "OK", username: d.username || primary.username };
+    const d = await graph(acct, "GET", `/${acct.ig_user_id}?fields=username`);
+    v = { token: "OK", username: d.username || acct.username };
+    if (d.username && !acct.username) { acct.username = d.username; if (acct.id) store.setAccountUsername(acct.id, d.username).catch(() => {}); }
   } catch (e) {
     v = { token: "FAIL", error: redact(e.message).slice(0, 200) };
   }
-  tokenCache = { t: Date.now(), v };
+  tokenCache = { key, t: Date.now(), v };
   return v;
 }
 
 async function getStatus(req) {
   const tok = await tokenStatus();
+  const acct = activeAccount();
   const db = { kind: store.kind, ok: false };
   try { await store.ping(); db.ok = true; } catch (e) { db.error = redact(e.message).slice(0, 200); }
   const base = `${req.protocol}://${req.get("host")}`;
   return {
-    account: tok.username || primary.username,
+    account: tok.username || acct.username,
+    active_account: acct.id,
     accounts: accounts.size,
     token: tok.token,
     token_error: tok.error || null,
-    token_mode: primary.kind === "EAA" ? "EAA (Unified login)" : "IGAA (Instagram login)",
+    token_mode: acct.kind === "EAA" ? "EAA (Unified login)" : "IGAA (Instagram login)",
     db,
     webhook_url: `${base}/webhook`,
     health_url: `${base}/health`,
@@ -579,12 +628,23 @@ async function getStatus(req) {
   };
 }
 
-// dashboard abhi primary (.env wale) account ko manage karta hai; baaki accounts ke liye base taiyaar hai
+// dashboard ab active account ko manage karta hai (primary .env wala ya dashboard se connect kiya gaya)
 app.use(createAdmin({
   store, ready, adminPassword: ADMIN_PASSWORD, appSecret: APP_SECRET, getStatus, redact, logErr,
-  account: () => primary,
-  graph: (method, pathname, body) => graph(primary, method, pathname, body),
-  listAccounts: async () => (await store.listAccounts()).map((a) => publicAccount(a, primary.id)),
+  account: () => activeAccount(),
+  graph: (method, pathname, body) => graph(activeAccount(), method, pathname, body),
+  listAccounts: async () => {
+    const rows = await store.listAccounts();
+    const activeNow = activeId || primary.id;
+    return rows.map((a) => ({
+      ...publicAccount(a, primary.id),
+      active: String(a.id) === String(activeNow),
+      connected: a.id === primary.id || accounts.has(a.id),
+    }));
+  },
+  switchAccount: activateAccount,   // already-connected account ko active karo
+  connectAccount,                   // OAuth: DB se decrypt + memory + active
+  disconnectAccount,
 }));
 
 async function verifyAccount() {

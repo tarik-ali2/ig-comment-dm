@@ -757,7 +757,7 @@
             </div>
           </div>
           <div class="glass rounded-2xl p-6">
-            <p class="text-xs uppercase tracking-[0.2em] text-slate-500 flex items-center gap-2">Instagram accounts <span class="tip tip-l" tabindex="0" data-tip="Har account ka token database me encrypted rehta hai. Webhook aate hi uske account se match karke usi ke rules chalte hain.">?</span></p>
+            <p class="text-xs uppercase tracking-[0.2em] text-slate-500 flex items-center gap-2">Instagram accounts <span class="tip tip-l" tabindex="0" data-tip="Har account ka token database me encrypted rehta hai. Webhook aate hi uske account se match karke usi ke rules chalte hain. Ek account ko 'Manage' karke usi ke automations/logs dekho.">?</span></p>
             <ul class="mt-4 space-y-3">
               <template x-for="a in accounts" :key="a.id">
                 <li class="flex items-center gap-3">
@@ -766,12 +766,26 @@
                     <p class="text-sm text-white truncate" x-text="'@' + (a.username || a.ig_user_id)"></p>
                     <p class="text-[11px] text-slate-500" x-text="a.token_kind + ' token · encrypted'"></p>
                   </div>
-                  <span class="badge" :class="a.primary ? 'badge-gold' : (a.enabled ? 'badge-ok' : 'badge-muted')" x-text="a.primary ? 'Primary' : (a.enabled ? 'Active' : 'Off')"></span>
+                  <template x-if="a.primary">
+                    <span class="badge badge-ok">Primary</span>
+                  </template>
+                  <template x-if="!a.primary && a.active">
+                    <span class="badge badge-gold">Manage karta hai</span>
+                  </template>
+                  <template x-if="!a.primary && !a.active">
+                    <span class="badge" :class="a.connected ? 'badge-muted' : 'badge-err'" x-text="a.connected ? 'Connected' : 'Off'"></span>
+                  </template>
+                  <div class="flex items-center gap-1.5 shrink-0">
+                    <template x-if="!a.active">
+                      <button type="button" class="btn-ghost rounded-lg px-3 py-1.5 text-xs" @click="manageAccount(a)" x-text="a.connected ? 'Manage' : 'Reconnect'"></button>
+                    </template>
+                    <button type="button" class="btn-ghost rounded-lg px-3 py-1.5 text-xs !text-rose-300" x-show="!a.primary" @click="disconnectAccount(a)">Disconnect</button>
+                  </div>
                 </li>
               </template>
             </ul>
             <p x-show="!accounts.length" class="text-sm text-slate-500 mt-4">Koi account connected nahi hai. Neeche button se connect karo.</p>
-            <button type="button" x-show="!accounts.length" class="btn-gold rounded-xl px-5 py-2.5 text-sm mt-4 w-full" @click="connectInstagram()">
+            <button type="button" class="btn-gold rounded-xl px-5 py-2.5 text-sm mt-4 w-full" @click="connectInstagram()">
               <span x-text="oauthBusy ? 'Redirecting to Meta…' : '＋ Connect Instagram'"></span>
             </button>
           </div>
@@ -1007,6 +1021,27 @@ function studio() {
     connectInstagram() {
       this.oauthBusy = true;
       window.location.href = "/api/admin/oauth/instagram";
+    },
+    async manageAccount(a) {
+      try {
+        const p = a.connected ? "/api/admin/accounts/" + a.id + "/switch" : "/api/admin/accounts/" + a.id + "/connect";
+        await this.api(p, { method: "POST" });
+        this.toast("@ " + (a.username || a.ig_user_id) + " ab manage ho raha hai");
+        await this.refreshAll();
+        this.go("automations");
+      } catch (e) { this.toast(e.message, true); this.loadAccounts(); }
+    },
+    async disconnectAccount(a) {
+      if (!confirm("@ " + (a.username || a.ig_user_id) + " disconnect karna hai? Iske automations aur logs save rahenge, bas bot isse messages nahi bhejega.")) return;
+      try {
+        await this.api("/api/admin/accounts/" + a.id + "/disconnect", { method: "POST" });
+        this.toast("@ " + (a.username || a.ig_user_id) + " disconnect ho gaya");
+        await this.refreshAll();
+      } catch (e) { this.toast(e.message, true); this.loadAccounts(); }
+    },
+    async refreshAll() {
+      await Promise.allSettled([this.loadStatus(), this.loadAccounts(), this.loadRules(), this.loadStats()]);
+      if (this.view === "logs") this.loadLogs();
     },
     async loadLogs() {
       this.logsLoading = true;

@@ -84,7 +84,7 @@ Service worker sirf offline page aur icons cache karta hai. API / login data kab
 - Sirf ek account ho aur `entry.id` match na ho to wahi account use hota hai (purana behaviour safe)
 - `.env` wala account har start pe `ig_accounts` me sync hota hai. IGAA ka refresh hua token bhi DB me (encrypted) save hota hai
 - Purana DB (bina accounts) start pe khud migrate hota hai: saare rules/events .env wale account ko mil jaate hain
-- Dashboard abhi primary (.env wala) account manage karta hai. Doosra account jodne ka UI agla step hai
+- Dashboard ab kisi bhi connected account ko manage kar sakta hai: Settings > "Connect Instagram" se 2nd+ account OAuth se joda jata hai (token encrypted + auto-switch). Har account ke aage **Manage / Reconnect / Disconnect** buttons hain — "Manage" karke usi ke automations/logs dekho, wapas primary par switch bhi ho sakta hai
 
 Security: login cookie httpOnly + signed hai, 15 min me 10 galat password = block. Token/secret/password kabhi UI, API ya logs me nahi aate. Webhook routes public hi rehte hain (Meta ke liye).
 
